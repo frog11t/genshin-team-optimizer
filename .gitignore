@@ -1,0 +1,26 @@
+# Local runtime, account data, and user-supplied art never belong in the repository
+runtime/
+dist/
+node_modules/
+*.exe
+*.dll
+*.zip
+*.log
+*.orig
+*.tmp
+*.bak
+*.png
+*.webp
+*.jpg
+*.jpeg
+*.ttf
+*.woff*
+*.good
+*GOOD*.json
+*good*.json
+*account*.json
+*.env
+.env.*
+
+# This optional visual edition includes game artwork; its rights are separate.
+!team-optimizer/media/*.png

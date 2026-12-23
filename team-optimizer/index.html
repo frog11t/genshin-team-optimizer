@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Оптимизация отряда · Genshin Optimizer</title><link rel="stylesheet" href="./style.css?v=team-exclusions1&recent-results=3&local-draft=1&copy-controls=1&simpler=1&off-set-upgrade=1&compact-controls=1&global-results=1&carry-portraits=1"><link rel="stylesheet" href="./detail-dashboard.css?v=1"><script src="./detail-dashboard.js?v=1"></script><script src="./icons.js?v=equipped3"></script><script src="./artifact-rv.js?v=carries1"></script><script type="module" src="./app.js?v=team-exclusions1&session-results=1&import-resilience=1&cold-guards=1&recent-results=3&local-draft=1&copy-controls=1&main-dd=1&active-db=1&traveler-forms=1&artifact-minimum=1&simpler=1&off-set-upgrade=1&history-top-five=1&global-results=1&carry-portraits=1&dashboard=1"></script></head>
+<body><main>
+<header class="hero"><h1>Оптимизировать отряд</h1></header>
+<section aria-labelledby="h-import"><div class="sec"><span>01</span><h2 id="h-import">Твой инвентарь</h2></div>
+<div class="upload"><label class="button secondary" id="upload-label" for="upload">Открыть GOOD / JSON</label><input type="file" id="upload" accept=".json,application/json"><button class="secondary" id="active" type="button" hidden>Обновить базу GO</button><button class="secondary" id="open-go-import" type="button" hidden>Импорт в GO</button><strong id="counts">База не выбрана</strong></div>
+</section>
+<form id="query"><section aria-labelledby="h-build"><div class="sec"><span>02</span><h2 id="h-build">Кого подбираем</h2></div>
+<div class="grid build-controls"><div class="carry-control"><label id="carry-label" for="carry-trigger">Главный герой</label>
+<button type="button" class="carry-trigger" id="carry-trigger" aria-haspopup="dialog" aria-controls="carry-picker" aria-expanded="false" aria-labelledby="carry-label carry-current" aria-describedby="carry-status" disabled><span class="selected-portrait" id="carry-portrait"></span><span id="carry-current">Сначала загрузи инвентарь</span></button>
+<select id="carry" hidden aria-hidden="true" tabindex="-1" disabled required><option value="">Сначала загрузи инвентарь</option></select><span id="carry-status" class="carry-status" role="status" hidden></span></div><label>Режим<select id="mode"><option value="search">Подобрать саппортов</option><option value="gear">Подобрать вещи для состава</option><option value="manual" hidden disabled>Своя ротация</option></select></label>
+<label>Оптимизировать по<select id="dps-goal"><option value="average">Среднему DPS за весь бой</option><option value="peak" selected>Пику накопительного DPS</option></select></label>
+</div>
+<fieldset><legend>Союзники</legend><div class="grid three" id="locks"></div></fieldset>
+<details id="portrait-picker" class="portrait-picker" hidden><summary>Выбрать по портрету</summary>
+<div class="grid portrait-controls"><label>Куда добавить<select id="portrait-target"><option value="carry">Главный герой</option><option value="0" selected>Слот 2</option><option value="1">Слот 3</option><option value="2">Слот 4</option></select></label>
+<label>Найти по имени<input id="portrait-search" type="search" placeholder="Например, Сахароза"></label></div>
+<div id="portrait-grid" aria-label="Подходящие персонажи"></div></details>
+<details id="team-exclusions" class="team-exclusions" hidden>
+<summary>Исключить из отряда <span id="excluded-count" class="excluded-count" hidden></span></summary>
+<p class="note">Не попадут в отряд. Их вещи доступны для подбора.</p>
+<div id="excluded-pictures" class="excluded-pictures" aria-label="Исключённые персонажи" hidden></div>
+<div class="exclusion-toolbar"><input type="search" id="excluded-search" aria-label="Поиск персонажей для исключения" aria-controls="excluded-list" placeholder="Найти персонажа" autocomplete="off"><button type="button" class="secondary" id="excluded-clear" hidden>Очистить</button></div>
+<div class="exclusion-list" id="excluded-list" role="group" aria-label="Исключить персонажей из отряда"></div>
+<select id="excluded" multiple hidden aria-hidden="true" tabindex="-1"></select>
+</details>
+<details><summary>Параметры симуляции</summary>
+<label class="check"><input type="checkbox" id="artifact-level-filter" checked> Минимальный уровень артефактов: 5★ +19, 4★ +15</label>
+<label class="check"><input type="checkbox" id="rv-prior-search" checked> Дополнительно проверять сборки по весам роллов ДД</label>
+<div class="grid"><label>Ротации для симуляции<select id="rounds"><option value="2">2 круга</option><option value="3">3 круга</option><option value="6">6 кругов</option></select></label><label>Цель<select id="freezable"><option value="false">Не замораживается</option><option value="true" selected>Замораживаемая</option></select></label>
+<label>Уровень цели<input type="number" id="target-level" min="1" max="120" step="1" value="100" required></label>
+<label>Базовое сопротивление цели, %<input type="number" id="target-resistance" min="-100" max="100" step="0.1" value="10" required></label></div>
+</details>
+<div class="manual-rotation" id="manual-setup" hidden><label>Своя ротация<textarea id="manual-rotation" rows="4" maxlength="5000" spellcheck="false" placeholder="Команды одного круга"></textarea></label><div class="actor-tokens" id="manual-actors" aria-label="Имена персонажей для ротации"></div></div>
+<div class="custom-next" id="custom-next" hidden><span id="custom-next-name"></span><button type="button" class="secondary" id="custom-next-clear">Убрать из поиска</button></div>
+<div class="actions"><button id="start" class="primary" type="submit" disabled>Оптимизировать отряд</button><button type="button" class="secondary" id="cancel" hidden>Остановить поиск</button></div></section></form>
+<dialog id="carry-picker" aria-labelledby="carry-picker-title">
+ <div class="carry-picker-head"><h2 id="carry-picker-title">Главный герой</h2><button id="carry-close" class="secondary" type="button" aria-label="Закрыть выбор героя">×</button></div>
+ <input type="search" id="carry-filter" aria-label="Поиск главного героя" aria-controls="carry-choice-grid" placeholder="Найти по имени" autocomplete="off" enterkeyhint="search" autofocus>
+ <div id="carry-choice-grid" role="group" aria-label="Доступные герои"></div>
+</dialog>
+<p id="server-upgrade" class="warn" hidden>Закрой старый оптимизатор, запусти Start-Team-Optimizer.cmd и обнови вкладку.</p>
+<div class="status" id="status" role="status" aria-live="polite"></div>
+<section class="job-progress" id="job-progress" aria-label="Прогресс оптимизации" hidden>
+ <div class="job-head" aria-live="polite"><strong id="job-stage">Подготовка</strong><span id="job-count"></span></div>
+ <progress id="job-bar" aria-label="Завершённая часть текущего этапа"></progress>
+ <div class="job-timing"><span id="job-eta">Время уточняется…</span><span id="job-elapsed"></span></div>
+</section>
+<details id="team-recent" class="team-recent" hidden>
+ <summary>Недавние расчёты</summary>
+ <div id="team-recent-list" class="team-recent-list"></div>
+</details>
+<section id="result-area" aria-labelledby="h-results" hidden>
+  <div class="sec"><span>03</span><h2 id="h-results">Результаты</h2></div>
+  <p class="small muted" id="result-coverage" hidden></p>
+  <div id="results"></div>
+  <button type="button" class="secondary" id="show-more" hidden>Показать ещё</button>
+  <button type="button" class="secondary" id="save" hidden>Скачать результаты (JSON)</button>
+</section>
+</main></body></html>

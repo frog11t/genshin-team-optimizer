@@ -1,0 +1,256 @@
+diff --git a/apps/frontend/index.html b/apps/frontend/index.html
+--- a/apps/frontend/index.html
++++ b/apps/frontend/index.html
+@@ -26,11 +26,6 @@
+       content="The Ultimate Genshin Impact calculator, that allows you to min-max your characters according to how you play, using what you have."
+     />
+     <meta property="og:type" content="website" />
+-    <script
+-      async
+-      src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-2443965532085844"
+-      crossorigin="anonymous"
+-    ></script>
+   </head>
+   <body class="notranslate">
+     <script type="module" src="src/main.tsx"></script>
+diff --git a/apps/frontend/src/app/App.tsx b/apps/frontend/src/app/App.tsx
+--- a/apps/frontend/src/app/App.tsx
++++ b/apps/frontend/src/app/App.tsx
+@@ -100,6 +100,8 @@
+       default: ComponentType<any>
+     }>
+ )
++
++const PageTeamOptimizer = lazy(() => import('./PageTeamOptimizer'))
+ 
+ function App() {
+   const dbIndex = Number.parseInt(localStorage.getItem('dbIndex') || '1')
+@@ -202,6 +204,7 @@
+               <Route path="/artifacts" element={<PageArtifacts />} />
+               <Route path="/weapons" element={<PageWeapons />} />
+               <Route path="/characters/*" element={<PageCharacters />} />
++              <Route path="/team-optimizer" element={<PageTeamOptimizer />} />
+               <Route path="/teams/*">
+                 <Route index element={<PageTeams />} />
+                 <Route path=":teamId/*" element={<PageTeam />} />
+diff --git a/apps/frontend/src/app/Header.tsx b/apps/frontend/src/app/Header.tsx
+--- a/apps/frontend/src/app/Header.tsx
++++ b/apps/frontend/src/app/Header.tsx
+@@ -8,6 +8,7 @@
+ import ArticleIcon from '@mui/icons-material/Article'
+ import BookIcon from '@mui/icons-material/Book'
+ import ConstructionIcon from '@mui/icons-material/Construction'
++import InsightsIcon from '@mui/icons-material/Insights'
+ import GroupsIcon from '@mui/icons-material/Groups'
+ import MenuIcon from '@mui/icons-material/Menu'
+ import PeopleIcon from '@mui/icons-material/People'
+@@ -38,6 +39,7 @@
+ import silly_icon from './silly_icon.png'
+ 
+ type ITab = {
++  title?: string
+   i18Key: string
+   icon: ReactNode
+   to: string
+@@ -78,6 +80,13 @@
+   value: 'teams',
+   textSuffix: <TeamChip key="charAdd" />,
+ }
++const teamOptimizer: ITab = {
++  i18Key: 'tabs.teams',
++  title: 'Оптимизатор отрядов',
++  icon: <InsightsIcon />,
++  to: '/team-optimizer',
++  value: 'team-optimizer',
++}
+ const tools: ITab = {
+   i18Key: 'tabs.tools',
+   icon: <ConstructionIcon />,
+@@ -139,6 +148,7 @@
+   weapons,
+   characters,
+   teams,
++  teamOptimizer,
+   archive,
+   tools,
+   scanner,
+@@ -226,11 +236,11 @@
+             </Box>
+           }
+         />
+-        {maincontent.map(({ i18Key, value, to, icon, textSuffix }) => {
++        {maincontent.map(({ i18Key, title, value, to, icon, textSuffix }) => {
+           const tooltipIcon = isXL ? (
+             icon
+           ) : (
+-            <Tooltip arrow title={t(i18Key)}>
++            <Tooltip arrow title={title ?? t(i18Key)}>
+               {icon as JSX.Element}
+             </Tooltip>
+           )
+@@ -252,7 +262,7 @@
+                       alignItems: 'center',
+                     }}
+                   >
+-                    {isXL && <Typography>{t(i18Key)}</Typography>}
++                    {isXL && <Typography>{title ?? t(i18Key)}</Typography>}
+                     {textSuffix}
+                   </Box>
+                 ) : undefined
+@@ -271,6 +281,7 @@
+   weapons,
+   characters,
+   teams,
++  teamOptimizer,
+   archive,
+   tools,
+   scanner,
+@@ -362,7 +373,7 @@
+                 </Typography>
+               }
+             />
+-            {mobileContent.map(({ i18Key, value, to, icon, textSuffix }) => (
++            {mobileContent.map(({ i18Key, title, value, to, icon, textSuffix }) => (
+               <Tab
+                 key={value}
+                 value={value}
+@@ -380,7 +391,7 @@
+                       alignItems: 'center',
+                     }}
+                   >
+-                    <Typography>{t(i18Key)}</Typography>
++                    <Typography>{title ?? t(i18Key)}</Typography>
+                     {textSuffix}
+                   </Box>
+                 }
+diff --git a/apps/frontend/src/main.tsx b/apps/frontend/src/main.tsx
+--- a/apps/frontend/src/main.tsx
++++ b/apps/frontend/src/main.tsx
+@@ -2,7 +2,6 @@
+ import '@fontsource/roboto/400.css'
+ import '@fontsource/roboto/500.css'
+ import '@fontsource/roboto/700.css'
+-import { isDev } from '@genshin-optimizer/common/util'
+ import React from 'react'
+ import { createRoot } from 'react-dom/client'
+ import ReactGA from 'react-ga4'
+@@ -10,9 +9,8 @@
+ import NewTab from './app/NewTab'
+ import './index.css'
+ 
+-ReactGA.initialize(process.env.NX_GA_TRACKINGID as any, {
+-  testMode: isDev,
+-})
++// Keep upstream analytics calls inert in the local app.
++ReactGA.initialize('G-LOCALONLY', { testMode: true })
+ let mode: 'main' | 'newtab' = 'main'
+ let root = createRoot(document.getElementById('root') as HTMLElement)
+ root.render(
+diff --git a/apps/frontend/vite.config.mts b/apps/frontend/vite.config.mts
+--- a/apps/frontend/vite.config.mts
++++ b/apps/frontend/vite.config.mts
+@@ -17,11 +17,13 @@
+   server: {
+     port: 4200,
+     host: 'localhost',
++    proxy: { '/api/team-optimizer': 'http://127.0.0.1:8791', '/team-optimizer/': 'http://127.0.0.1:8791' },
+   },
+ 
+   preview: {
+     port: 4300,
+     host: 'localhost',
++    proxy: { '/api/team-optimizer': 'http://127.0.0.1:8791', '/team-optimizer/': 'http://127.0.0.1:8791' },
+   },
+ 
+   plugins: [
+@@ -68,7 +70,19 @@
+   ],
+ 
+   define: {
+-    'process.env': process.env,
++    'process.env': Object.fromEntries(
++      [
++        'NODE_ENV',
++        'NX_URL_GITHUB_GO',
++        'NX_URL_GITHUB_GO_CURRENT_VERSION',
++        'NX_URL_GITHUB_FRZYC',
++        'NX_URL_GITHUB_LANTUA',
++        'NX_URL_GITHUB_VAN',
++        'NX_URL_YOUTUBE_TUTPL',
++        'NX_URL_DISCORD_GO',
++        'NX_URLS_GUIDES',
++      ].map((key) => [key, process.env[key]])
++    ),
+     __VERSION__: `"${pkg.version}"`,
+   },
+ 
+@@ -79,6 +93,7 @@
+   },
+ 
+   build: {
++    emptyOutDir: true,
+     outDir: '../../dist/apps/frontend',
+     reportCompressedSize: true,
+     commonjsOptions: {
+diff --git a/libs/gi/page-teams/src/index.tsx b/libs/gi/page-teams/src/index.tsx
+--- a/libs/gi/page-teams/src/index.tsx
++++ b/libs/gi/page-teams/src/index.tsx
+@@ -206,6 +206,9 @@
+       </CardThemed>
+ 
+       <Box sx={{ display: 'flex', gap: 1 }}>
++        <Button fullWidth color="success" variant="contained" onClick={() => navigate('/team-optimizer')}>
++          Оптимизировать отряд
++        </Button>
+         <Button fullWidth onClick={onAdd} color="info" startIcon={<AddIcon />}>
+           {t('addTeamBtn')}
+         </Button>
+diff --git a/apps/frontend/src/app/PageTeamOptimizer.tsx b/apps/frontend/src/app/PageTeamOptimizer.tsx
+new file mode 100644
+--- /dev/null
++++ b/apps/frontend/src/app/PageTeamOptimizer.tsx
+@@ -0,0 +1,44 @@
++import { useDatabase } from '@genshin-optimizer/gi/db-ui'
++import { useEffect, useRef } from 'react'
++
++// Serve the child locally. Only a child in this iframe can request a read-only
++// snapshot; exports never include saved teams, display settings or user notes.
++export default function PageTeamOptimizer() {
++  const database = useDatabase()
++  const frame = useRef<HTMLIFrameElement>(null)
++  useEffect(() => {
++    const origin = window.location.origin
++    const receive = (e: MessageEvent) => {
++      const child = frame.current?.contentWindow
++      if (!child || e.origin !== origin || e.source !== child) return
++      if (e.data?.type === 'GO_TEAM_OPEN_IMPORT') {
++        window.location.hash = '/setting'
++        return
++      }
++      if (e.data?.type !== 'GO_TEAM_READ_INVENTORY') return
++      const requestId = e.data.requestId
++      if (typeof requestId !== 'string' || !requestId.length || requestId.length > 64) return
++      const reply = { type: 'GO_TEAM_INVENTORY', requestId }
++      try {
++        const { format, version, source, characters = [], weapons = [], artifacts = [], dbMeta } =
++          database.exportGOOD()
++        const gender = dbMeta?.gender
++        const slot = database.dbIndex
++        const databaseSlot = Number.isInteger(slot) && slot >= 1 && slot <= 4 ? slot : undefined
++        child.postMessage({ ...reply, databaseSlot, inventory: {
++          format, version, source, characters, weapons, artifacts,
++          ...(gender === 'M' || gender === 'F' ? { dbMeta: { gender } } : {}),
++        } }, origin)
++      } catch {
++        child.postMessage({ ...reply, error: true }, origin)
++      }
++    }
++    window.addEventListener('message', receive)
++    frame.current?.contentWindow?.postMessage({ type: 'GO_TEAM_DATABASE_CHANGED' }, origin)
++    return () => window.removeEventListener('message', receive)
++  }, [database])
++  return (
++    <iframe ref={frame} title="Оптимизатор отрядов" src="./team-optimizer/index.html"
++      style={{ display: 'block', width: '100%', height: '85vh', minHeight: 560, border: 0, borderRadius: 10 }} />
++  )
++}

@@ -1,0 +1,74 @@
+--- a/cmd/gcsim/main.go
++++ b/cmd/gcsim/main.go
+@@ -24,6 +24,7 @@
+ var updateVersion string
+ 
+ type opts struct {
++	pairedSeed       uint64
+ 	config           string
+ 	out              string // file result name
+ 	sample           string // file sample name
+@@ -85,6 +86,8 @@
+ can be viewed in the browser via "go tool pprof -http=localhost:3000 mem.prof" (insert your desired host/port/filename, requires Graphviz)`)
+ 	flag.BoolVar(&opt.update, "update", false, "run autoupdater (default: false)")
+ 
++	flag.Uint64Var(&opt.pairedSeed, "seed", 0, "fix the local simulation trial stream for paired comparisons (0 uses fresh seeds)")
++
+ 	flag.Parse()
+ 
+ 	if opt.update {
+@@ -153,6 +156,7 @@
+ 	}
+ 
+ 	simopt := simulator.Options{
++		PairedSeed:       opt.pairedSeed,
+ 		ConfigPath:       opt.config,
+ 		ResultSaveToPath: opt.out,
+ 		GZIPResult:       opt.gz,
+@@ -204,8 +208,12 @@
+ 	if opt.sample != "" {
+ 		var err error
+ 		if opt.norun {
++			sampleSeed := opt.pairedSeed
++			if sampleSeed == 0 {
++				sampleSeed = uint64(simulator.CryptoRandSeed())
++			}
+ 			err = writeSample(
+-				uint64(simulator.CryptoRandSeed()),
++				sampleSeed,
+ 				opt.sample,
+ 				opt.config,
+ 				opt.gz,
+--- a/pkg/simulator/simulator.go
++++ b/pkg/simulator/simulator.go
+@@ -7,6 +7,7 @@
+ 	"errors"
+ 	"fmt"
+ 	"log"
++	mathrand "math/rand/v2"
+ 	"os"
+ 	"path"
+ 	"regexp"
+@@ -28,6 +29,7 @@
+ 
+ // Options sets out the settings to run the sim by (such as debug mode, etc..)
+ type Options struct {
++	PairedSeed       uint64 // nonzero fixes the trial stream for offline simulation comparison
+ 	ResultSaveToPath string // file name (excluding ext) to save the result file; if "" then nothing is saved to file
+ 	GZIPResult       bool   // should the result file be gzipped; only if ResultSaveToPath is not ""
+ 	ConfigPath       string // path to the config file to read
+@@ -96,6 +98,14 @@
+ 		return &model.SimulationResult{}, err
+ 	}
+ 
++	if opts.PairedSeed != 0 {
++		gen := mathrand.New(mathrand.NewPCG(opts.PairedSeed, 0x87ca5f4138712c35))
++		seeds := make([]int64, simcfg.Settings.Iterations)
++		for i := range seeds {
++			seeds[i] = gen.Int64()
++		}
++		return RunWithSeededConfig(ctx, file, cfg, simcfg, gcsl, seeds)
++	}
+ 	return RunWithConfig(ctx, file, cfg, simcfg, gcsl, opts, start)
+ }
+ 

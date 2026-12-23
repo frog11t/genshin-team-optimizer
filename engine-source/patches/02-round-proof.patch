@@ -1,0 +1,736 @@
+--- a/cmd/gcsim/main.go
++++ b/cmd/gcsim/main.go
+@@ -3,6 +3,7 @@
+ import (
+ 	"bufio"
+ 	"context"
++	"encoding/json"
+ 	"errors"
+ 	"flag"
+ 	"fmt"
+@@ -17,6 +18,7 @@
+ 	selfupdate "github.com/creativeprojects/go-selfupdate"
+ 	"github.com/genshinsim/gcsim/pkg/model"
+ 	"github.com/genshinsim/gcsim/pkg/optimization"
++	"github.com/genshinsim/gcsim/pkg/roundproof"
+ 	"github.com/genshinsim/gcsim/pkg/sharekey"
+ 	"github.com/genshinsim/gcsim/pkg/simulator"
+ )
+@@ -24,24 +26,26 @@
+ var updateVersion string
+ 
+ type opts struct {
+-	pairedSeed       uint64
+-	config           string
+-	out              string // file result name
+-	sample           string // file sample name
+-	sampleMinDps     string // file sample name for the min-DPS run
+-	sampleMaxDps     string // file sample name for the max-DPS run
+-	gz               bool
+-	serve            bool
+-	nobrowser        bool
+-	norun            bool
+-	keepserving      bool
+-	substatOptim     bool
+-	substatOptimFull bool
+-	verbose          bool
+-	options          string
+-	cpuprofile       string
+-	memprofile       string
+-	update           bool
++	pairedSeed          uint64
++	optimizerRoundProof string
++	optimizerRounds     int
++	config              string
++	out                 string // file result name
++	sample              string // file sample name
++	sampleMinDps        string // file sample name for the min-DPS run
++	sampleMaxDps        string // file sample name for the max-DPS run
++	gz                  bool
++	serve               bool
++	nobrowser           bool
++	norun               bool
++	keepserving         bool
++	substatOptim        bool
++	substatOptimFull    bool
++	verbose             bool
++	options             string
++	cpuprofile          string
++	memprofile          string
++	update              bool
+ }
+ 
+ const (
+@@ -88,7 +92,18 @@
+ 
+ 	flag.Uint64Var(&opt.pairedSeed, "seed", 0, "fix the local simulation trial stream for paired comparisons (0 uses fresh seeds)")
+ 
++	flag.StringVar(&opt.optimizerRoundProof, "optimizer-round-proof", "", "write opt-in optimizer proof JSON sidecar for all native trials")
++	flag.IntVar(&opt.optimizerRounds, "optimizer-rounds", 0, "expected ordered optimizer round markers (2..12) in each native trial")
++
+ 	flag.Parse()
++
++	var proof *roundproof.Report
++	if opt.optimizerRoundProof != "" || opt.optimizerRounds != 0 {
++		if opt.optimizerRoundProof == "" || opt.optimizerRounds < roundproof.MinRounds || opt.optimizerRounds > roundproof.MaxRounds || opt.pairedSeed == 0 || opt.norun || opt.substatOptim || opt.substatOptimFull || opt.serve || opt.update {
++			return fmt.Errorf("optimizer round proof requires output path, 2..12 rounds, nonzero seed and a normal simulation")
++		}
++		proof = &roundproof.Report{}
++	}
+ 
+ 	if opt.update {
+ 		err := update(updateVersion)
+@@ -156,10 +171,12 @@
+ 	}
+ 
+ 	simopt := simulator.Options{
+-		PairedSeed:       opt.pairedSeed,
+-		ConfigPath:       opt.config,
+-		ResultSaveToPath: opt.out,
+-		GZIPResult:       opt.gz,
++		PairedSeed:           opt.pairedSeed,
++		ConfigPath:           opt.config,
++		ResultSaveToPath:     opt.out,
++		GZIPResult:           opt.gz,
++		OptimizerRoundProof:  proof,
++		OptimizerProofRounds: opt.optimizerRounds,
+ 	}
+ 
+ 	if opt.substatOptim {
+@@ -201,6 +218,12 @@
+ 
+ 		err = saveResult(data, secondOutput, secondOutputGZ)
+ 		if err != nil {
++			return err
++		}
++	}
++
++	if proof != nil {
++		if err := writeOptimizerRoundProof(opt.optimizerRoundProof, proof); err != nil {
+ 			return err
+ 		}
+ 	}
+@@ -397,3 +420,19 @@
+ 	log.Printf("Successfully updated to version %s", latest.Version())
+ 	return nil
+ }
++
++// A proof destination is dedicated and must not exist: never overwrite a
++// config, viewer result, or previous receipt. The parent must require success.
++func writeOptimizerRoundProof(path string, proof *roundproof.Report) error {
++	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
++	if err != nil {
++		return err
++	}
++	encErr := json.NewEncoder(f).Encode(proof)
++	closeErr := f.Close()
++	if encErr != nil || closeErr != nil {
++		_ = os.Remove(path)
++		return errors.Join(encErr, closeErr)
++	}
++	return nil
++}
+--- /dev/null
++++ b/cmd/gcsim/optimizer_round_proof_test.go
+@@ -0,0 +1,38 @@
++package main
++
++import (
++	"encoding/json"
++	"os"
++	"path/filepath"
++	"testing"
++
++	"github.com/genshinsim/gcsim/pkg/roundproof"
++)
++
++func TestWriteOptimizerRoundProofFailsClosedOnExistingFile(t *testing.T) {
++	p := &roundproof.Report{}
++	if err := p.Begin("test", 2, 1, 254123); err != nil {
++		t.Fatal(err)
++	}
++	p.Add(&roundproof.Trial{Marked: 3, Combat: 3})
++	p.Finish()
++	name := filepath.Join(t.TempDir(), "proof.json")
++	if err := writeOptimizerRoundProof(name, p); err != nil {
++		t.Fatal(err)
++	}
++	data, err := os.ReadFile(name)
++	if err != nil {
++		t.Fatal(err)
++	}
++	var read roundproof.Report
++	if err = json.Unmarshal(data, &read); err != nil || !read.Complete {
++		t.Fatalf("invalid persisted proof: %v %+v", err, read)
++	}
++	if err := writeOptimizerRoundProof(name, &roundproof.Report{}); err == nil {
++		t.Fatal("can overwrite prior receipt")
++	}
++	unchanged, err := os.ReadFile(name)
++	if err != nil || string(unchanged) != string(data) {
++		t.Fatal("original receipt changed")
++	}
++}
+--- a/pkg/gcs/eval/eval.go
++++ b/pkg/gcs/eval/eval.go
+@@ -30,6 +30,9 @@
+ 	exec func(*action.Eval) bool
+ 	// true while a set_on_tick callback runs, which is in the middle of a sim frame
+ 	inOnTick bool
++
++	// Opt-in observer for established optimizer print markers only.
++	optimizerPrintObserver func(string, int)
+ }
+ 
+ type Env struct {
+@@ -46,6 +49,11 @@
+ 		work: make(chan *action.Eval),
+ 	}
+ 	return e, nil
++}
++
++// SetOptimizerPrintObserver must be called before evaluation begins.
++func (e *Eval) SetOptimizerPrintObserver(observer func(string, int)) {
++	e.optimizerPrintObserver = observer
+ }
+ 
+ func NewEnv(parent *Env) *Env {
+--- a/pkg/gcs/eval/sysfunc.go
++++ b/pkg/gcs/eval/sysfunc.go
+@@ -70,7 +70,11 @@
+ 		sb.WriteString(val.Inspect())
+ 	}
+ 	if e.Core != nil {
+-		e.Core.Log.NewEvent(sb.String(), glog.LogUserEvent, -1)
++		msg := sb.String()
++		if e.optimizerPrintObserver != nil {
++			e.optimizerPrintObserver(msg, e.Core.F)
++		}
++		e.Core.Log.NewEvent(msg, glog.LogUserEvent, -1)
+ 	} else {
+ 		fmt.Println(sb.String())
+ 	}
+--- /dev/null
++++ b/pkg/gcs/eval/optimizer_print_test.go
+@@ -0,0 +1,34 @@
++package eval
++
++import (
++	"testing"
++
++	"github.com/genshinsim/gcsim/pkg/core"
++	"github.com/genshinsim/gcsim/pkg/core/glog"
++	"github.com/genshinsim/gcsim/pkg/gcs/ast"
++)
++
++func TestOptimizerRoundPrintObserverDoesNotRequireDebug(t *testing.T) {
++	e := &Eval{Core: &core.Core{F: 240, Log: &glog.NilLogger{}}}
++	n := 0
++	e.SetOptimizerPrintObserver(func(s string, f int) {
++		n++
++		if s != "go-team-round-end:1" || f != 240 {
++			t.Fatalf("changed original message or frame: %q %v", s, f)
++		}
++	})
++	expr := &ast.CallExpr{Args: []ast.Expr{&ast.StringLit{Value: "go-team-round-end:"}, &ast.NumberLit{IntVal: 1}}}
++	if _, err := e.print(expr, NewEnv(nil)); err != nil {
++		t.Fatal(err)
++	}
++	if n != 1 {
++		t.Fatal("proof observer not called exactly once")
++	}
++	e.SetOptimizerPrintObserver(nil)
++	if _, err := e.print(expr, NewEnv(nil)); err != nil {
++		t.Fatal(err)
++	}
++	if n != 1 {
++		t.Fatal("disabled proof received an event")
++	}
++}
+--- /dev/null
++++ b/pkg/roundproof/roundproof.go
+@@ -0,0 +1,155 @@
++// Package roundproof observes a local optimizer's trusted round markers and
++// successful combat actions without collecting or modifying its debug log.
++package roundproof
++
++import (
++	"crypto/sha256"
++	"encoding/hex"
++	"fmt"
++	"strconv"
++	"strings"
++
++	"github.com/genshinsim/gcsim/pkg/core/action"
++)
++
++const (
++	MarkerPrefix = "go-team-round-end:"
++	Schema       = "optimizer-round-proof/v1"
++	MinRounds    = 2
++	MaxRounds    = 12
++)
++
++// Trial is a compact description of one native trial; no action trace is retained.
++// Masks are zero-based; an observed prefix is not a complete trial.
++type Trial struct {
++	Marked  uint16
++	Combat  uint16
++	Invalid bool
++}
++
++// Tracker is private to one synchronous evaluator/worker trial.
++type Tracker struct {
++	expect        int
++	next          int
++	lastFrame     int
++	combatInRound bool
++	result        Trial
++}
++
++func NewTracker(expect int) *Tracker {
++	return &Tracker{expect: expect, result: Trial{Invalid: expect < MinRounds || expect > MaxRounds}}
++}
++
++// ObserveAction receives OnActionExec, which the engine emits after successful
++// action execution. Movement, wait, swaps, and a failed action do not certify combat.
++func (t *Tracker) ObserveAction(a action.Action) {
++	if t.next >= t.expect || t.result.Invalid {
++		return
++	}
++	switch a {
++	case action.ActionAttack, action.ActionCharge, action.ActionSkill, action.ActionBurst,
++		action.ActionAim, action.ActionLowPlunge, action.ActionHighPlunge, action.ActionSpecialSkill:
++		t.combatInRound = true
++	}
++}
++
++// ObservePrint is invoked at the existing ordinary print call, preserving the
++// original execution order at the same frame and the original debug log.
++func (t *Tracker) ObservePrint(msg string, frame int) {
++	raw, ok := strings.CutPrefix(msg, MarkerPrefix)
++	if !ok || t.result.Invalid {
++		return
++	}
++	n, err := strconv.Atoi(raw)
++	if err != nil || raw != strconv.Itoa(n) || n != t.next || n >= t.expect || frame <= t.lastFrame {
++		t.result.Invalid = true
++		return
++	}
++	bit := uint16(1) << uint(n)
++	t.result.Marked |= bit
++	if t.combatInRound {
++		t.result.Combat |= bit
++	}
++	t.combatInRound = false
++	t.next++
++	t.lastFrame = frame
++}
++
++func (t *Tracker) Result() Trial { return t.result }
++
++type RoundCounts struct {
++	Index        int `json:"index"`
++	MarkerTrials int `json:"marker_trials"`
++	CombatTrials int `json:"combat_trials"`
++}
++
++// Report is opt-in sidecar evidence. It does not modify the simulation viewer
++// JSON schema. Consumers must verify ConfigSHA256 against their trusted script.
++type Report struct {
++	Schema                 string        `json:"schema"`
++	ConfigSHA256           string        `json:"config_sha256"`
++	PairedSeed             string        `json:"paired_seed"`
++	RequestedTrials        int           `json:"requested_trials"`
++	ReportedTrials         int           `json:"reported_trials"`
++	QualifiedTrials        int           `json:"qualified_trials"`
++	InvalidTrials          int           `json:"invalid_marker_trials"`
++	MissingEvidenceTrials  int           `json:"missing_evidence_trials"`
++	IncompleteMarkerTrials int           `json:"incomplete_marker_trials"`
++	IdleCombatTrials       int           `json:"no_successful_combat_trials"`
++	Rounds                 []RoundCounts `json:"rounds"`
++	Complete               bool          `json:"complete"`
++	started                bool
++}
++
++func (p *Report) Begin(cfg string, expectedRounds, trials int, pairedSeed uint64) error {
++	if expectedRounds < MinRounds || expectedRounds > MaxRounds || trials < 1 || pairedSeed == 0 {
++		return fmt.Errorf("round proof requires %d..%d rounds, positive iterations and nonzero paired seed", MinRounds, MaxRounds)
++	}
++	sum := sha256.Sum256([]byte(cfg))
++	*p = Report{Schema: Schema, ConfigSHA256: hex.EncodeToString(sum[:]),
++		PairedSeed: strconv.FormatUint(pairedSeed, 10), RequestedTrials: trials,
++		Rounds: make([]RoundCounts, expectedRounds), started: true}
++	for i := range p.Rounds {
++		p.Rounds[i].Index = i
++	}
++	return nil
++}
++
++func (p *Report) Add(v *Trial) {
++	if !p.started {
++		return
++	}
++	p.ReportedTrials++
++	if v == nil {
++		p.MissingEvidenceTrials++
++		return
++	}
++	full := (uint16(1) << uint(len(p.Rounds))) - 1
++	// Marked bits must form a zero-based prefix and Combat must be its subset.
++	if v.Invalid || v.Marked&^full != 0 || v.Combat&^v.Marked != 0 || v.Marked&(v.Marked+1) != 0 {
++		p.InvalidTrials++
++		return
++	}
++	for i := range p.Rounds {
++		bit := uint16(1) << uint(i)
++		if v.Marked&bit != 0 {
++			p.Rounds[i].MarkerTrials++
++		}
++		if v.Combat&bit != 0 {
++			p.Rounds[i].CombatTrials++
++		}
++	}
++	if v.Marked != full {
++		p.IncompleteMarkerTrials++
++		return
++	}
++	if v.Combat != full {
++		p.IdleCombatTrials++
++		return
++	}
++	p.QualifiedTrials++
++}
++
++func (p *Report) Finish() {
++	p.Complete = p.started && p.RequestedTrials > 0 && p.ReportedTrials == p.RequestedTrials && p.QualifiedTrials == p.RequestedTrials
++}
+--- /dev/null
++++ b/pkg/roundproof/roundproof_test.go
+@@ -0,0 +1,133 @@
++package roundproof
++
++import (
++	"crypto/sha256"
++	"encoding/hex"
++	"testing"
++
++	"github.com/genshinsim/gcsim/pkg/core/action"
++)
++
++func fullTrial() Trial {
++	t := NewTracker(2)
++	t.ObserveAction(action.ActionAttack)
++	t.ObservePrint("go-team-round-end:0", 90)
++	t.ObserveAction(action.ActionSpecialSkill)
++	t.ObservePrint("go-team-round-end:1", 180)
++	return t.Result()
++}
++
++func TestFull96Trials(t *testing.T) {
++	p := Report{}
++	const cfg = "options mode=sl iteration=96;"
++	if err := p.Begin(cfg, 2, 96, 254123); err != nil {
++		t.Fatal(err)
++	}
++	full := fullTrial()
++	for range 96 {
++		p.Add(&full)
++	}
++	p.Finish()
++	if !p.Complete || p.QualifiedTrials != 96 || p.ReportedTrials != 96 {
++		t.Fatalf("full native batch not eligible: %+v", p)
++	}
++	for i, r := range p.Rounds {
++		if r.Index != i || r.CombatTrials != 96 || r.MarkerTrials != 96 {
++			t.Fatalf("bad round %d: %+v", i, r)
++		}
++	}
++	d := sha256.Sum256([]byte(cfg))
++	if p.ConfigSHA256 != hex.EncodeToString(d[:]) || p.PairedSeed != "254123" || p.Schema != Schema {
++		t.Fatalf("lost proof identity: %+v", p)
++	}
++}
++
++func TestOneIdleTrialInvalidatesWholeEnsemble(t *testing.T) {
++	p := Report{}
++	_ = p.Begin("test", 2, 96, 254123)
++	full := fullTrial()
++	for range 95 {
++		p.Add(&full)
++	}
++
++	x := NewTracker(2)
++	x.ObserveAction(action.ActionSkill)
++	x.ObservePrint("go-team-round-end:0", 70)
++	for _, a := range []action.Action{action.ActionDash, action.ActionWalk, action.ActionWait, action.ActionJump, action.ActionSwap} {
++		x.ObserveAction(a)
++	}
++	x.ObservePrint("go-team-round-end:1", 180)
++	// A late action in the settlement tail cannot repair empty round 2.
++	x.ObserveAction(action.ActionBurst)
++	bad := x.Result()
++	p.Add(&bad)
++	p.Finish()
++	if p.Complete || p.ReportedTrials != 96 || p.QualifiedTrials != 95 || p.IdleCombatTrials != 1 ||
++		p.Rounds[1].MarkerTrials != 96 || p.Rounds[1].CombatTrials != 95 {
++		t.Fatalf("idle trial was credited as combat: %+v", p)
++	}
++}
++
++func TestOrderedPrefixAndBadMarkers(t *testing.T) {
++	s := []struct {
++		name          string
++		tokens        []string
++		frames        []int
++		expectInvalid bool
++		expectMarked  uint16
++	}{
++		{"unrelated print", []string{"other debug line", "go-team-round-end:0", "go-team-round-end:1"}, []int{10, 20, 30}, false, 3},
++		{"missing last", []string{"go-team-round-end:0"}, []int{10}, false, 1},
++		{"backward ordinal", []string{"go-team-round-end:1"}, []int{10}, true, 0},
++		{"duplicate", []string{"go-team-round-end:0", "go-team-round-end:0"}, []int{10, 20}, true, 1},
++		{"same frame", []string{"go-team-round-end:0", "go-team-round-end:1"}, []int{10, 10}, true, 1},
++		{"reversed frame", []string{"go-team-round-end:0", "go-team-round-end:1"}, []int{20, 10}, true, 1},
++		{"noncanonical ordinal", []string{"go-team-round-end:00"}, []int{10}, true, 0},
++		{"extra", []string{"go-team-round-end:0", "go-team-round-end:1", "go-team-round-end:2"}, []int{10, 20, 30}, true, 3},
++	}
++	for _, c := range s {
++		t.Run(c.name, func(t *testing.T) {
++			x := NewTracker(2)
++			for i, text := range c.tokens {
++				x.ObserveAction(action.ActionAttack)
++				x.ObservePrint(text, c.frames[i])
++			}
++			v := x.Result()
++			if v.Invalid != c.expectInvalid || v.Marked != c.expectMarked {
++				t.Fatalf("bad ordered result: %+v", v)
++			}
++		})
++	}
++}
++
++func TestUnreportedMalformedAndIncompleteNeverQualify(t *testing.T) {
++	p := Report{}
++	_ = p.Begin("test", 2, 4, 254123)
++	p.Add(nil)
++	p.Add(&Trial{Marked: 2, Combat: 2}) // not a zero-based prefix
++	p.Add(&Trial{Marked: 1, Combat: 3}) // cannot claim combat in an unmarked round
++	p.Add(&Trial{Marked: 1, Combat: 1}) // valid prefix, early end
++	p.Finish()
++	if p.Complete || p.MissingEvidenceTrials != 1 || p.InvalidTrials != 2 || p.IncompleteMarkerTrials != 1 || p.QualifiedTrials != 0 {
++		t.Fatalf("bad invalid/missing classification: %+v", p)
++	}
++}
++
++func TestIncompleteInvocationAndRoundBounds(t *testing.T) {
++	p := Report{}
++	for _, n := range []int{-1, 0, 1, 13, 32} {
++		if p.Begin("test", n, 1, 254123) == nil {
++			t.Fatalf("accepted invalid rounds %d", n)
++		}
++	}
++	if p.Begin("test", 2, 1, 0) == nil || p.Begin("test", 2, 0, 123) == nil {
++		t.Fatal("accepted missing seed/iterations")
++	}
++	_ = p.Begin("test", 2, 2, 254123)
++	x := fullTrial()
++	p.Add(&x)
++	p.Finish()
++	if p.Complete {
++		t.Fatal("partial invocation certified")
++	}
++}
+--- a/pkg/simulator/simulator.go
++++ b/pkg/simulator/simulator.go
+@@ -23,16 +23,19 @@
+ 	"github.com/genshinsim/gcsim/pkg/gcs/parser"
+ 	"github.com/genshinsim/gcsim/pkg/model"
+ 	"github.com/genshinsim/gcsim/pkg/result"
++	"github.com/genshinsim/gcsim/pkg/roundproof"
+ 	"github.com/genshinsim/gcsim/pkg/stats"
+ 	"github.com/genshinsim/gcsim/pkg/worker"
+ )
+ 
+ // Options sets out the settings to run the sim by (such as debug mode, etc..)
+ type Options struct {
+-	PairedSeed       uint64 // nonzero fixes the trial stream for offline simulation comparison
+-	ResultSaveToPath string // file name (excluding ext) to save the result file; if "" then nothing is saved to file
+-	GZIPResult       bool   // should the result file be gzipped; only if ResultSaveToPath is not ""
+-	ConfigPath       string // path to the config file to read
++	PairedSeed           uint64             // nonzero fixes the trial stream for offline simulation comparison
++	ResultSaveToPath     string             // file name (excluding ext) to save the result file; if "" then nothing is saved to file
++	GZIPResult           bool               // should the result file be gzipped; only if ResultSaveToPath is not ""
++	ConfigPath           string             // path to the config file to read
++	OptimizerRoundProof  *roundproof.Report // optional per-trial proof sidecar sink
++	OptimizerProofRounds int
+ }
+ 
+ var (
+@@ -98,13 +101,18 @@
+ 		return &model.SimulationResult{}, err
+ 	}
+ 
++	if opts.OptimizerRoundProof != nil {
++		if err := opts.OptimizerRoundProof.Begin(cfg, opts.OptimizerProofRounds, simcfg.Settings.Iterations, opts.PairedSeed); err != nil {
++			return &model.SimulationResult{}, err
++		}
++	}
+ 	if opts.PairedSeed != 0 {
+ 		gen := mathrand.New(mathrand.NewPCG(opts.PairedSeed, 0x87ca5f4138712c35))
+ 		seeds := make([]int64, simcfg.Settings.Iterations)
+ 		for i := range seeds {
+ 			seeds[i] = gen.Int64()
+ 		}
+-		return RunWithSeededConfig(ctx, file, cfg, simcfg, gcsl, seeds)
++		return runWithSeededConfig(ctx, file, cfg, simcfg, gcsl, seeds, opts.OptimizerRoundProof)
+ 	}
+ 	return RunWithConfig(ctx, file, cfg, simcfg, gcsl, opts, start)
+ }
+@@ -113,10 +121,14 @@
+ // TODO: cfg string should be in the action list instead
+ // TODO: need to add a context here to avoid infinite looping
+ func RunWithConfig(ctx context.Context, file *ast.File, cfg string, simcfg *info.ActionList, gcsl ast.Node, opts Options, start time.Time) (*model.SimulationResult, error) {
+-	return run(ctx, file, cfg, simcfg, gcsl, CryptoRandSeed)
++	return run(ctx, file, cfg, simcfg, gcsl, CryptoRandSeed, nil)
+ }
+ 
+ func RunWithSeededConfig(ctx context.Context, file *ast.File, cfg string, simcfg *info.ActionList, gcsl ast.Node, seeds []int64) (*model.SimulationResult, error) {
++	return runWithSeededConfig(ctx, file, cfg, simcfg, gcsl, seeds, nil)
++}
++
++func runWithSeededConfig(ctx context.Context, file *ast.File, cfg string, simcfg *info.ActionList, gcsl ast.Node, seeds []int64, proof *roundproof.Report) (*model.SimulationResult, error) {
+ 	if len(seeds) != simcfg.Settings.Iterations {
+ 		return &model.SimulationResult{}, fmt.Errorf("number of seeds %v must match number of iterations %v", len(seeds), simcfg.Settings.Iterations)
+ 	}
+@@ -125,10 +137,14 @@
+ 		i++
+ 		return seeds[i-1]
+ 	}
+-	return run(ctx, file, cfg, simcfg, gcsl, seedFunc)
+-}
+-
+-func run(ctx context.Context, file *ast.File, cfg string, simcfg *info.ActionList, gcsl ast.Node, seedFunc func() int64) (*model.SimulationResult, error) {
++	return run(ctx, file, cfg, simcfg, gcsl, seedFunc, proof)
++}
++
++func run(ctx context.Context, file *ast.File, cfg string, simcfg *info.ActionList, gcsl ast.Node, seedFunc func() int64, proof *roundproof.Report) (*model.SimulationResult, error) {
++	proofRounds := 0
++	if proof != nil {
++		proofRounds = len(proof.Rounds)
++	}
+ 	// initialize aggregators
+ 	var aggregators []agg.Aggregator
+ 	for _, aggregator := range agg.Aggregators() {
+@@ -156,10 +172,11 @@
+ 		wip := 0
+ 		for wip < simcfg.Settings.Iterations {
+ 			pool.QueueCh <- worker.Job{
+-				File:    file,
+-				Cfg:     simcfg.Copy(),
+-				Actions: gcsl.Copy(),
+-				Seed:    seedFunc(),
++				File:                 file,
++				Cfg:                  simcfg.Copy(),
++				Actions:              gcsl.Copy(),
++				Seed:                 seedFunc(),
++				OptimizerProofRounds: proofRounds,
+ 			}
+ 			wip++
+ 		}
+@@ -172,6 +189,9 @@
+ 	for count < simcfg.Settings.Iterations {
+ 		select {
+ 		case result := <-respCh:
++			if proof != nil {
++				proof.Add(result.OptimizerRoundProof)
++			}
+ 			summary := agg.Summarize(&result)
+ 			for _, a := range aggregators {
+ 				a.Add(&summary)
+@@ -196,6 +216,9 @@
+ 		a.Flush(stats)
+ 	}
+ 	result.Statistics = stats
++	if proof != nil {
++		proof.Finish()
++	}
+ 
+ 	return result, nil
+ }
+--- a/pkg/stats/result.go
++++ b/pkg/stats/result.go
+@@ -1,4 +1,6 @@
+ package stats
++
++import "github.com/genshinsim/gcsim/pkg/roundproof"
+ 
+ //go:generate go tool github.com/tinylib/msgp
+ 
+@@ -27,6 +29,9 @@
+ 	TotalDamage   float64   `json:"total_damage"   msg:"total_damage"`
+ 	DPS           float64   `json:"dps"            msg:"dps"`
+ 	DamageBuckets []float64 `json:"damage_buckets" msg:"damage_buckets"`
++
++	// Internal sidecar data only, consumed before generic aggregation.
++	OptimizerRoundProof *roundproof.Trial `json:"-" msg:"-"`
+ 
+ 	ActiveCharacters []ActiveCharacterInterval `json:"active_characters" msg:"active_characters"`
+ 	DamageMitigation []float64                 `json:"damage_mitigation" msg:"damage_mitigation"` // Not used
+--- a/pkg/worker/worker.go
++++ b/pkg/worker/worker.go
+@@ -1,9 +1,12 @@
+ package worker
+ 
+ import (
++	"github.com/genshinsim/gcsim/pkg/core/action"
++	"github.com/genshinsim/gcsim/pkg/core/event"
+ 	"github.com/genshinsim/gcsim/pkg/core/info"
+ 	"github.com/genshinsim/gcsim/pkg/gcs/ast"
+ 	"github.com/genshinsim/gcsim/pkg/gcs/eval"
++	"github.com/genshinsim/gcsim/pkg/roundproof"
+ 	"github.com/genshinsim/gcsim/pkg/simulation"
+ 	"github.com/genshinsim/gcsim/pkg/stats"
+ )
+@@ -16,10 +19,11 @@
+ }
+ 
+ type Job struct {
+-	File    *ast.File
+-	Cfg     *info.ActionList
+-	Actions ast.Node
+-	Seed    int64
++	File                 *ast.File
++	Cfg                  *info.ActionList
++	Actions              ast.Node
++	Seed                 int64
++	OptimizerProofRounds int
+ }
+ 
+ // New creates a new Pool. Jobs can be sent to new pool by sending to p.QueueCh
+@@ -54,6 +58,14 @@
+ 				p.errCh <- err
+ 				break
+ 			}
++			var proof *roundproof.Tracker
++			if job.OptimizerProofRounds != 0 {
++				proof = roundproof.NewTracker(job.OptimizerProofRounds)
++				eval.SetOptimizerPrintObserver(proof.ObservePrint)
++				c.Events.Subscribe(event.OnActionExec, func(args ...any) {
++					proof.ObserveAction(args[1].(action.Action))
++				}, "optimizer-round-proof")
++			}
+ 			s, err := simulation.New(job.Cfg, eval, c)
+ 			if err != nil {
+ 				p.errCh <- err
+@@ -63,6 +75,10 @@
+ 			if err != nil {
+ 				p.errCh <- err
+ 				break
++			}
++			if proof != nil {
++				trial := proof.Result()
++				res.OptimizerRoundProof = &trial
+ 			}
+ 			p.respCh <- res
+ 
