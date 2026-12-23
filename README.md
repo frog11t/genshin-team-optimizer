@@ -1,5 +1,7 @@
 # Genshin Team Optimizer
 
+An independent, unofficial project based in part on [Genshin Optimizer](https://github.com/frzyc/genshin-optimizer), using a modified gcsim engine for team DPS simulation.
+
 [Русский](README.ru.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
 Pick a main damage dealer and compare teams, equipment and rotations using **your own inventory**. The optimizer runs on your computer. It does not sign in to Genshin Impact, read the game process, or equip anything in the game.
