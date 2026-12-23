@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.1-beta
+- Windows x64 portable archive includes the verified Node.js runtime and the same paired simulation engine.
+- Simplified player instructions and separate developer build guide.
+- Full corresponding engine source and third-party notices are in the portable archive.
+- No changes to optimization logic or rotation data.
+
 ## v0.1.0-beta
 
 First experimental source release.

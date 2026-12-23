@@ -1,0 +1,8 @@
+GENSHIN TEAM OPTIMIZER (Windows x64)
+
+1. Extract ALL files.
+2. Double-click Start-Team-Optimizer.bat.
+3. Import your GOOD / JSON inventory.
+
+No Node.js, Go, Git or other installation is required.
+Keep the launcher window open.
