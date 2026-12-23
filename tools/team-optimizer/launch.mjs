@@ -90,7 +90,7 @@ async function inspectLocalListener() {
 // loopback port compare the bytes the browser will actually receive, not a build label.
 async function servesRequestedUi() {
   try {
-    const direct = ['index.html', 'app.js', 'style.css', 'icons.js', 'artifact-rv.js', 'detail-dashboard.js', 'detail-dashboard.css']
+    const direct = ['index.html', 'app.js', 'inventory-profiles.js', 'profile-comparison.js', 'comparison-queue.js', 'style.css', 'icons.js', 'artifact-rv.js', 'detail-dashboard.js', 'detail-dashboard.css']
     const assets = direct.map(name=>[path.join(root,'team-optimizer',name),'/team-optimizer/'+name])
     if (frontend) assets.push([path.join(frontend, 'index.html'), '/index.html'],
       [path.join(frontend, 'assets', classicChunk), '/assets/'+classicChunk])

@@ -1,4 +1,7 @@
-/* Local-only UI. It never writes to the GO inventory, cookies, or browser storage. */
+/* Local-only UI. Standalone snapshots use browser-local IndexedDB; the GO bridge is read-only. */
+import {createInventoryStore,uniqueInventoryName,MAX_INVENTORIES} from './inventory-profiles.js?v=1'
+import {makeComparisonSnapshot,comparisonPair} from './profile-comparison.js?v=1'
+import {createComparisonQueue,runComparisonJob} from './comparison-queue.js?v=1'
 const $ = (id) => document.getElementById(id)
 const el = (tag, text, cls) => {
   const e = document.createElement(tag)
@@ -55,6 +58,9 @@ function portraitSelect(select){
 const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
 const embedded = window.parent !== window
 let caps=null, inventory=null, running=null, generation=0, lastResults=null, customNext=null
+let localInventoryBusy=!embedded&&isLocal, comparisonRunning=false, activeComparisonQueue=null
+const comparisonSlots={A:null,B:null},comparisonPlans={A:null,B:null},comparisonQueuedResults=new Map()
+let comparisonProgress=''
 const liveReplays=new Set(), enemyChoices=new Map(), manualDrafts=new Map(), manualChoices=new Set()
 let automaticMode='search'
 let activeJobId=null
@@ -95,7 +101,7 @@ async function scoreFetch(url,opts={}){
  const res=await fetch(url,revision?{...opts,headers:{...opts.headers,'X-Optimizer-History-Revision':revision}}:opts)
  const served=res.headers.get('X-Optimizer-History-Revision')
  if((revision||served)&&(res.ok||res.status===409)&&served!==revision){
-  scoreServiceChanged=true;clearResult();refreshTeamRecent()
+  scoreServiceChanged=true;clearResult();refreshTeamRecent();renderCrossProfileComparison()
   throw Error('Версия оптимизатора изменилась. Обнови страницу.')
  }
  return res
@@ -274,9 +280,10 @@ function createTeamTabResultCache({
  // Browser tab lifetime only. Keep at most five exact inventory scopes (four
  // GO slots plus standalone), under the original aggregate storage budget.
  const slot='go-team-result-history-v2', maxStoredChars=1_400_000,maxStoredScopes=5,strictSuffix='|native-round-proof-v1'
+ let volatileSnapshot=null // Preserves bounded session history if browser storage is disabled or full.
  function readStoredScopes(){
   try{
-   const raw=sessionStorage.getItem(slot)
+   const raw=volatileSnapshot??sessionStorage.getItem(slot)
    if(!raw||raw.length>maxStoredChars+256)return []
    const snapshot=JSON.parse(raw)
    const scopes=[snapshot,...(Array.isArray(snapshot?.scopes)?snapshot.scopes.slice(0,maxStoredScopes-1):[])],seen=new Set()
@@ -328,7 +335,8 @@ function createTeamTabResultCache({
     }
     if(encoded.length){other.push(prefix+encoded.join(',')+']}');total+=size}
    }
-   sessionStorage.setItem(slot,active+(other.length?',"scopes":['+other.join(',')+']':'')+'}')
+   volatileSnapshot=active+(other.length?',"scopes":['+other.join(',')+']':'')+'}'
+   sessionStorage.setItem(slot,volatileSnapshot)
   }catch{/* Storage disabled or full: in-memory history still works. */}
  }
  async function bindInventory(good,profile='standalone'){
@@ -421,7 +429,7 @@ function createTeamTabResultCache({
  function compactHistory(out,withDetail=false){
   const pick=(o,keys)=>Object.fromEntries(keys.flatMap(k=>o?.[k]===undefined?[]:[[k,o[k]]]))
   const rotation=r=>r&&pick(r,['id','baseId','label','description','body','source','sourceUrl','author','distance','mode','kind','generated','members','instructions','active','carryRole','sourceProfile'])
-  const compactSim=s=>s&&({...pick(s,['supported','method','dps','damage','rounds','iterations','duration','seed','profileId','targetLevel','targetResistance','memberDps','burstCasts','sampleBurstVariants','roundProof']),
+  const compactSim=s=>s&&({...pick(s,['supported','method','dps','damage','rounds','iterations','duration','seed','profileId','targetLevel','targetResistance','memberDps','burstCasts','sampleBurstVariants','roundProof','tailWaitPolicy']),
    cumulativePeak:pick(s.cumulativePeak,['dps','atSeconds','fromSeconds','stepSeconds']),rotation:rotation(s.rotation),
    ...(withDetail&&s.detail?.version===1&&s.detail.ensemble?.scope==='ensemble'?
      {detail:{version:1,ensemble:s.detail.ensemble,sample:null}}:{})})
@@ -646,8 +654,8 @@ function refreshSearchState(){
  const carry=$('carry').value, state=carryMode(carry)
  const ready=!!caps?.mainDpsRequired&&!!inventory&&sharedInventoryFresh&&!!carry&&(manualActive()?supportsManual(carry)&&!!$('manual-rotation').value.trim():state==='automatic')
   && (!fixedActive()||locks.every(s=>s.value))
- $('start').disabled=!teamCapabilitiesSettled||!ready||!!running||!isLocal
- refreshTeamRecent()
+ $('start').disabled=!teamCapabilitiesSettled||!ready||!!running||!isLocal||localInventoryBusy||comparisonRunning
+ refreshTeamRecent();renderComparisonQueueControls()
 }
 $('manual-rotation').addEventListener('input',()=>{
  manualDrafts.set($('carry').value,$('manual-rotation').value);refreshSearchState();changeTeamResultDraft()
@@ -777,9 +785,12 @@ function acceptInventory(good,key=JSON.stringify(['standalone',good]),profile=em
  resetInventoryState();inventory=good;sharedInventoryKey=key
  goViewSlot=embedded&&/^go-database-[1-4]$/.test(profile??'')?profile:null
  pendingGoView=goViewSlot?{inventory:good,generation}:null
+ pendingLocalView=!embedded&&localActive?{inventory:good,generation,id:localActive}:null
  teamResultCache.bindInventory(good,profile).then(loaded=>{
-  if(!loaded||inventory!==good)return
-  refreshTeamRecent();if(!running&&sharedInventoryFresh&&!resumeVisibleGoView())recoverPreviousTeamResult()
+  if(inventory!==good||!teamResultCache.scopeId())return
+  if(!embedded)mergeComparisonResultForProfile()
+  if(!loaded&&!teamResultCache.hasRecent(teamRecentBuild()))return
+  refreshTeamRecent();if(!running&&sharedInventoryFresh&&!resumeVisibleGoView()&&!resumeStandaloneProfileView())recoverPreviousTeamResult()
  })
  const keys=charKeys()
  const pick=keys.includes('Nefer')?'Nefer':keys.find(k=>carryMode(k)==='automatic')||keys.find(k=>carryMode(k)==='manual')||keys[0]
@@ -790,18 +801,139 @@ function acceptInventory(good,key=JSON.stringify(['standalone',good]),profile=em
  $('cancel').hidden=true; refreshLocks()
  status(!isLocal?'Поиск доступен только на localhost.':'',!isLocal)
 }
-$('upload').addEventListener('change',async e=>{
- const input=e.currentTarget,file=input.files?.[0];if(embedded||!file)return
- const seq=++teamImportSequence
- input.value=''
+// Standalone profiles: each import has a stable ID even for identical filenames
+// or byte-identical inputs. All profile operations are serialized by the busy
+// guard. A failed read/write leaves the previous inventory and its job intact.
+let inventoryStore=null,localProfiles=[],localActive=null,pendingLocalView=null
+const localVisibleHistory=new Map()
+function rememberStandaloneProfileView(){
+ if(!localActive||!lastResults||!teamRenderedKey)return
+ const build=teamRecentBuild(), record=teamResultCache.recentRequest(teamRenderedKey,build)
+ if(record)localVisibleHistory.set(localActive,{build,settings:record.settings})
+}
+function resumeStandaloneProfileView(){
+ const p=pendingLocalView
+ if(embedded||!p||!teamCapabilitiesSettled||!historyRevision()||!teamResultCache.scopeId())return false
+ pendingLocalView=null
+ if(p.id!==localActive||p.inventory!==inventory||p.generation!==generation||running||teamPendingKey||lastResults)return false
+ const build=teamRecentBuild(),saved=localVisibleHistory.get(p.id)
+ const key=saved?.build===build?teamResultCache.key({...saved.settings,inventory:true},build):null
+ if(key&&teamResultCache.recentRequest(key,build)&&restoreTeamRecent(key))return true
+ const recent=teamResultCache.recent(build)[0]
+ return !!recent&&restoreTeamRecent(recent.id)
+}
+function renderLocalProfiles(){
+ if(embedded)return
+ const controls=$('local-inventory-controls'),select=$('inventory-profile'),note=$('inventory-profile-note')
+ controls.hidden=!isLocal
+ select.replaceChildren(new Option(localProfiles.length?'Выбери инвентарь':'Нет сохранённых инвентарей',''),
+  ...localProfiles.map(p=>new Option(p.name,p.id)))
+ select.options[0].disabled=localProfiles.length>0
+ select.value=localActive??''
+ const usable=!!inventoryStore&&!localInventoryBusy&&!comparisonRunning
+ select.disabled=!usable||!localProfiles.length
+ $('inventory-rename').disabled=!usable||!localActive
+ $('inventory-remove').disabled=!usable||!localActive
+ $('upload').disabled=!usable||localProfiles.length>=MAX_INVENTORIES
+ $('upload-label').classList.toggle('disabled',$('upload').disabled)
+ $('upload-label').setAttribute('aria-disabled',String($('upload').disabled))
+ note.textContent=localInventoryBusy?'Загрузка…':inventoryStore&&!inventoryStore.persistent?
+  'Хранилище браузера недоступно: инвентари сохраняются только в этой вкладке.':
+  localProfiles.length>=MAX_INVENTORIES?'Достигнут лимит '+MAX_INVENTORIES+' инвентарей. Удали ненужный.':
+  'Инвентари хранятся локально в этом браузере.'
+ refreshSearchState()
+}
+function useStandaloneInventory(id,good){
+ validateTeamInventory(good)
+ rememberStandaloneProfileView()
+ localActive=id
+ acceptInventory(good,JSON.stringify(['standalone-inventory',id,good]),'standalone-inventory:'+id)
+}
+function clearStandaloneInventory(){
+ resetInventoryState();inventory=null;sharedInventoryKey=null;localActive=null;pendingLocalView=null
+ options($('excluded'),[],null,null)
+ for(const s of locks)s.replaceChildren()
+ $('cancel').hidden=true
+ fillCarryOptions('');refreshLocks()
+ $('counts').textContent='База не выбрана'
+ status('')
+}
+async function withLocalInventoryOperation(operation,failure){
+ if(embedded||!isLocal||localInventoryBusy||comparisonRunning||!inventoryStore)return
+ localInventoryBusy=true;++teamImportSequence;renderLocalProfiles()
+ try{await operation()}
+ catch(err){status(failure+': '+(err?.message||'Ошибка хранилища.'),true)}
+ finally{localInventoryBusy=false;renderLocalProfiles()}
+}
+async function initLocalProfiles(){
+ if(embedded)return
+ if(!isLocal){renderLocalProfiles();return}
+ localInventoryBusy=true;renderLocalProfiles()
  try{
-  if(file.size>20*1024*1024)throw Error('Файл больше 20 МБ. Экспортируй одну базу.')
-  const text=await file.text()
-  if(seq!==teamImportSequence)return
-  const parsed=JSON.parse(text.replace(/^\uFEFF/,''))
-  acceptInventory(parsed)
- }catch(err){if(seq===teamImportSequence)status('Не удалось открыть файл: '+err.message,true)}
+  inventoryStore=await createInventoryStore()
+  const saved=await inventoryStore.list()
+  localProfiles=saved.profiles
+  const chosen=localProfiles.find(p=>p.id===saved.active)
+  if(chosen){
+   const good=await inventoryStore.read(chosen.id);validateTeamInventory(good)
+   useStandaloneInventory(chosen.id,good)
+  }
+ }catch(err){status('Не удалось восстановить инвентарь: '+(err?.message||'Ошибка хранилища.'),true)}
+ finally{localInventoryBusy=false;renderLocalProfiles()}
+}
+$('upload').addEventListener('change',e=>{
+ const input=e.currentTarget,files=Array.from(input.files??[])
+ input.value=''
+ if(!files.length)return
+ void withLocalInventoryOperation(async()=>{
+  const failures=[];let added=0
+  for(const file of files){
+   try{
+    if(localProfiles.length>=MAX_INVENTORIES)throw Error('Лимит '+MAX_INVENTORIES+' инвентарей.')
+    if(file.size>20*1024*1024)throw Error('Файл больше 20 МБ.')
+    const text=await file.text(), parsed=JSON.parse(text.replace(/^\uFEFF/,''))
+    validateTeamInventory(parsed)
+    const profile={id:crypto.randomUUID(),name:uniqueInventoryName(file.name,localProfiles),created:Date.now()}
+    await inventoryStore.add(profile,parsed)
+    localProfiles.push(profile)
+    useStandaloneInventory(profile.id,parsed);added++
+   }catch(err){failures.push(file.name+': '+(err?.message||'Ошибка импорта.'))}
+  }
+  if(failures.length)status((added?'Добавлено: '+added+'. ':'')+'Не удалось открыть: '+failures.join('; '),true)
+ },'Не удалось открыть файлы')
 })
+$('inventory-profile').addEventListener('change',()=>{
+ const id=$('inventory-profile').value
+ if(!id||id===localActive)return
+ void withLocalInventoryOperation(async()=>{
+  const good=await inventoryStore.read(id);validateTeamInventory(good)
+  await inventoryStore.select(id)
+  useStandaloneInventory(id,good)
+ },'Не удалось переключить инвентарь')
+})
+$('inventory-rename').onclick=()=>{
+ const p=localProfiles.find(p=>p.id===localActive)
+ if(!p||localInventoryBusy)return
+ const name=window.prompt('Имя инвентаря',p.name)
+ if(name===null||!name.trim())return
+ void withLocalInventoryOperation(async()=>{
+  const unique=uniqueInventoryName(name,localProfiles,p.id)
+  await inventoryStore.rename(p.id,unique);p.name=unique;renderCrossProfileComparison()
+ },'Не удалось изменить имя')
+}
+$('inventory-remove').onclick=()=>{
+ const p=localProfiles.find(p=>p.id===localActive)
+ if(!p||localInventoryBusy||!window.confirm('Удалить сохранённую копию «'+p.name+'»? Исходный JSON-файл останется на компьютере.'))return
+ void withLocalInventoryOperation(async()=>{
+  const next=localProfiles.find(x=>x.id!==p.id)
+  const good=next?await inventoryStore.read(next.id):null
+  if(next)validateTeamInventory(good)
+  await inventoryStore.remove(p.id,next?.id)
+  localProfiles=localProfiles.filter(x=>x.id!==p.id)
+  if(next)useStandaloneInventory(next.id,good);else clearStandaloneInventory()
+  localVisibleHistory.delete(p.id);clearComparisonProfile(p.id)
+ },'Не удалось удалить инвентарь')
+}
 if(embedded){
  const active=$('active'), openImport=$('open-go-import'), counts=$('counts')
  $('upload').disabled=true
@@ -1235,8 +1367,9 @@ function rotationEditor(rot,row,meta){
   out.textContent='';status('Своя ротация добавлена. Нажми «Оптимизировать отряд».');changeTeamResultDraft()
  }
  runButton.onclick=async()=>{
+  if(comparisonRunning){out.textContent='Дождись сравнения двух отрядов.';return}
   if(!area.value.trim()){out.textContent='Вставь команды ротации.';return}
-  const c=new AbortController();liveReplays.add(c);runButton.disabled=true;out.textContent='Проверяю сценарий с теми же вещами…'
+  const c=new AbortController();liveReplays.add(c);renderComparisonQueueControls();runButton.disabled=true;out.textContent='Проверяю сценарий с теми же вещами…'
   try{
     const objective=meta?.objective||$('dps-goal').value
     const body={inventory:goodForRequest(),carry:members[0],members,loadout:gear,customRotation:make(),rounds:Number(rounds.value),objective,
@@ -1250,7 +1383,7 @@ function rotationEditor(rot,row,meta){
     compare.append(replayCard('Моя ротация',r.custom,objective,original))
     out.replaceChildren(compare)
   }catch(e){if(e?.name!=='AbortError')out.textContent='Проверка не завершилась: '+e.message}
-  finally{liveReplays.delete(c);runButton.disabled=false}
+  finally{liveReplays.delete(c);runButton.disabled=false;renderComparisonQueueControls()}
  }
  return wrapper
 }
@@ -1424,6 +1557,8 @@ function resultBody(r,meta,objective,out){
  const split=el('div',null,'candidate-split'), gear=el('div',null,'candidate-gear')
  const rotation=renderRotation(r.rotation||sim?.rotation,r,{...meta,objective}), alternatives=renderAlternatives(r.alternatives,objective,r,{...meta,objective})
  if(alternatives)rotation.append(alternatives)
+  const comparisonActions=crossComparisonActions(r,meta,out)
+ if(comparisonActions)inner.append(comparisonActions)
  const rosterDraft=draftFromMeasuredRoster(out,members,sim)
  if(rosterDraft)rotation.append(rosterDraft)
  gear.append(el('h3','Оружие и артефакты'),teamCopyControl('Копировать сборку',()=>teamCopyLoadout(r,members,inventory)))
@@ -1435,6 +1570,186 @@ function resultBody(r,meta,objective,out){
   if(dashboard)inner.append(dashboard)
  }
  return inner
+}
+// Cross-profile comparison: immutable verified summaries, no cross-account gear mixing.
+const comparisonLabels={targetLevel:'уровень цели',targetResistance:'сопротивление цели',rounds:'круги',iterations:'прогоны',freezable:'заморозка',build:'версия движка',objective:'цель подбора',tailWaitPolicy:'режим завершения',seed:'seed',peakFrom:'начало окна пика',peakStep:'шаг окна пика'}
+function comparisonProfile(slot){return comparisonPlans[slot]?.profileId??comparisonSlots[slot]?.profileId??null}
+const otherComparisonSlot=s=>s==='A'?'B':'A'
+const currentProfile=()=>localProfiles.find(p=>p.id===localActive)
+function comparisonProfileName(id,fallback){return localProfiles.find(p=>p.id===id)?.name??fallback??'Инвентарь'}
+function canUseComparisonSlot(slot,id){
+ if(!['A','B'].includes(slot)||!id)return false
+ if(comparisonProfile(otherComparisonSlot(slot))===id){status('Второй отряд должен быть из другого инвентаря. Очисти его место или переключись на другой.',true);return false}
+ return true
+}
+function renderComparisonQueueControls(){
+ const group=$('cross-compare-queue-controls');if(!group)return
+ group.hidden=embedded||!isLocal||!inventory||!localActive
+ const enabled=!group.hidden&&!$('start').disabled&&!comparisonRunning&&!!historyRevision()&&caps?.nativeRoundProof===true&&caps?.jobProgress===true
+ for(const id of ['queue-compare-a','queue-compare-b'])$(id).disabled=!enabled
+ const run=$('cross-compare-run')
+ if(run)run.disabled=comparisonRunning||!comparisonPlans.A||!comparisonPlans.B||!!running||!!liveReplays.size||localInventoryBusy||scoreServiceChanged
+}
+function clearComparisonSlot(slot){
+ if(comparisonRunning)return
+ comparisonSlots[slot]=null;comparisonPlans[slot]=null;comparisonProgress='';renderCrossProfileComparison()
+}
+function clearComparisonProfile(id){
+ comparisonQueuedResults.delete(id)
+ for(const slot of ['A','B'])if(comparisonProfile(slot)===id){comparisonSlots[slot]=null;comparisonPlans[slot]=null}
+ renderCrossProfileComparison()
+}
+function comparisonEncounterLine(c){
+ const parts=[]
+ if(c.targetLevel!==null)parts.push('Цель '+fmt(c.targetLevel))
+ if(c.targetResistance!==null)parts.push(fmt(c.targetResistance*100,1)+'% сопр.')
+ if(c.rounds!==null)parts.push(c.rounds+' кр.')
+ if(c.freezable!==null)parts.push(c.freezable?'Заморозка':'Без заморозки')
+ if(c.iterations!==null)parts.push(c.iterations+' прог.')
+ return parts.join(' · ')
+}
+function comparisonDeltaLine(label,d){
+ if(!d)return null
+ const signed=(v,digits=0)=>(v>0?'+':v<0?'−':'')+fmt(Math.abs(v),digits)
+ return el('p',label+' B − A: '+signed(d.absolute)+' DPS ('+signed(d.percent,1)+'%)','cross-compare-delta')
+}
+function renderCrossProfileComparison(){
+ const area=$('cross-team-compare');if(!area)return
+ if(scoreServiceChanged){comparisonSlots.A=comparisonSlots.B=null;comparisonPlans.A=comparisonPlans.B=null;comparisonQueuedResults.clear()}
+ area.hidden=embedded||(!comparisonRunning&&!comparisonSlots.A&&!comparisonSlots.B&&!comparisonPlans.A&&!comparisonPlans.B)
+ if(area.hidden)return
+ const cards=$('cross-compare-slots');cards.replaceChildren()
+ for(const slot of ['A','B']){
+  const snap=comparisonSlots[slot],plan=comparisonPlans[slot],card=el('div',null,'cross-compare-card'),head=el('div',null,'cross-compare-head')
+  head.append(el('strong','Отряд '+slot))
+  if(snap||plan){const clear=el('button','Очистить','secondary cross-compare-clear');clear.type='button';clear.disabled=comparisonRunning;clear.onclick=()=>clearComparisonSlot(slot);head.append(clear)}
+  card.append(head)
+  if(snap){
+   card.append(el('strong',comparisonProfileName(snap.profileId,snap.name),'cross-compare-name'))
+   const roster=el('div',null,'cross-compare-roster');for(const k of snap.members)roster.append(person(k,'span','party-member'))
+   card.append(roster,el('strong','Средний '+fmt(snap.average)+' DPS','cross-compare-value'),
+    el('span',snap.peak===null?'Пик: нет данных':'Пик '+fmt(snap.peak)+' DPS · '+fmt(snap.peakAt,2)+' с','cross-compare-peak'),el('p',comparisonEncounterLine(snap.conditions),'note'))
+   if(snap.rotation)card.append(el('p','Ротация: '+snap.rotation,'note cross-compare-name'))
+  }else if(plan){
+   const r=plan.request
+   card.append(el('strong',comparisonProfileName(plan.profileId,plan.profileName),'cross-compare-name'),el('div',[r.carry,...r.locked].map(nameOf).join(' · '),'cross-compare-name'),
+    el('p',(r.mode==='gear'?'Фиксированный отряд':'Автоподбор лучших союзников')+' · '+r.rounds+' кр. · цель '+r.targetLevel+' · '+fmt(r.targetResistancePct,1)+'% сопр.','note'),el('p','Готов к расчёту','note'))
+  }else card.append(el('p','Добавь измеренный отряд или настрой расчёт из другого инвентаря.','note'))
+  cards.append(card)
+ }
+ const delta=$('cross-compare-deltas');delta.replaceChildren()
+ const pair=comparisonPair(comparisonSlots.A,comparisonSlots.B)
+ if(pair){
+  if(pair.mismatches.length||pair.missing.length){
+   const problems=[...pair.mismatches.map(k=>comparisonLabels[k]??k),...pair.missing.map(k=>(comparisonLabels[k]??k)+' (нет данных)')]
+   delta.append(el('p','Условия отличаются или неизвестны: '+problems.join(', ')+'. Показаны исходные DPS без сравнения в процентах.','warn'))
+  }else{
+   const average=comparisonDeltaLine('Средний DPS',pair.average),peak=comparisonDeltaLine('Пиковый DPS',pair.peak)
+   if(average)delta.append(average);if(peak)delta.append(peak)
+   else delta.append(el('p','Пик недоступен или параметры окна измерения отличаются.','note'))
+  }
+ }
+ $('cross-compare-run').hidden=!comparisonPlans.A&&!comparisonPlans.B
+ $('cross-compare-cancel').hidden=!comparisonRunning
+ $('cross-compare-progress').textContent=comparisonProgress
+ renderComparisonQueueControls()
+}
+function pinComparisonResult(slot,row,meta,out,origin){
+ if(embedded||comparisonRunning||localInventoryBusy||running||teamPendingKey||scoreServiceChanged||inventory!==origin.inventory||
+  localActive!==origin.profileId||lastResults!==out||teamRenderedKey!==origin.key||teamRecentBuild()!==origin.build||!origin.key||!historyRevision())return false
+ const profile=currentProfile()
+ if(!profile||!canUseComparisonSlot(slot,profile.id))return false
+ const snap=makeComparisonSnapshot(row,meta,{profile,build:origin.build,proofValid:completeTeamResultProof({results:[row]},true)})
+ if(!snap){status('Этот отряд не подтверждён полным прогоном симулятора.',true);return false}
+ comparisonPlans[slot]=null;comparisonSlots[slot]=snap;comparisonProgress='';renderCrossProfileComparison()
+ status('Отряд сохранён в сравнение '+slot+'.')
+ if(comparisonSlots.A&&comparisonSlots.B)$('cross-team-compare').scrollIntoView({block:'nearest',behavior:'smooth'})
+ return true
+}
+function crossComparisonActions(row,meta,out){
+ if(embedded||!localActive||meta?.nativeRoundProof!==true||resultMetric(row,'average')<=0||
+  !makeComparisonSnapshot(row,meta,{profile:currentProfile(),build:teamRecentBuild(),proofValid:completeTeamResultProof({results:[row]},true)}))return null
+ const origin={inventory,profileId:localActive,key:teamRenderedKey,build:teamRecentBuild()},box=el('div',null,'cross-compare-pin-actions')
+ for(const slot of ['A','B']){const pick=el('button','В сравнение '+slot,'secondary cross-pin-'+slot.toLowerCase());pick.type='button';pick.onclick=()=>{if(pick.isConnected)pinComparisonResult(slot,row,meta,out,origin)};box.append(pick)}
+ return box
+}
+function queueComparisonPlan(slot){
+ if(embedded||comparisonRunning||localInventoryBusy||running||teamPendingKey||scoreServiceChanged||$('start').disabled||
+  caps?.nativeRoundProof!==true||caps?.jobProgress!==true||!historyRevision())return
+ const p=currentProfile(),body=teamSearchRequest()
+ if(!p||!body||!canUseComparisonSlot(slot,p.id))return
+ comparisonSlots[slot]=null
+ comparisonPlans[slot]={slot,profileId:p.id,profileName:p.name,request:structuredClone(body),build:teamRecentBuild(),revision:historyRevision(),pins:locks.map(s=>s.value)}
+ comparisonProgress='';renderCrossProfileComparison()
+ status('Расчёт '+slot+' добавлен. '+(comparisonPlans[otherComparisonSlot(slot)]?'Можно рассчитать оба отряда по очереди.':'Переключись на другой инвентарь.'))
+}
+async function comparisonFetch(revision,url,opts={}){
+ if(opts.method!=='DELETE'&&(!revision||historyRevision()!==revision||scoreServiceChanged))throw Error('Версия оптимизатора изменилась. Обнови страницу.')
+ const res=await fetch(url,{...opts,headers:{...opts.headers,'X-Optimizer-History-Revision':revision}})
+ if(res.headers.get('X-Optimizer-History-Revision')!==revision&&(res.ok||res.status===409)){scoreServiceChanged=true;clearResult();refreshTeamRecent();throw Error('Версия оптимизатора изменилась. Обнови страницу.')}
+ return res
+}
+function confirmQueuedComparison(plan,out){
+ const b=plan.request,m=out?.meta
+ if(!validTeamSearchResponse(out)||m?.nativeRoundProof!==true||!completeTeamResultProof(out,true)||m.objective!==b.objective||
+  m.rounds!==b.rounds||m.freezable!==b.freezable||m.targetLevel!==b.targetLevel||m.targetResistance!==b.targetResistancePct/100)
+  throw Error('Не подтверждены полный прогон или параметры расчёта.')
+ const best=rankResultGroups(rankedResultGroups(out),b.objective).find(g=>resultMetric(g.leaders[b.objective],b.objective)>0)?.leaders[b.objective]
+ if(!best||memberKeys(best)[0]!==b.carry||b.locked.some(k=>!memberKeys(best).includes(k))||b.excluded.some(k=>memberKeys(best).includes(k))||
+  best.simulation?.rounds!==b.rounds||best.simulation?.targetLevel!==b.targetLevel||best.simulation?.targetResistance!==b.targetResistancePct/100)
+  throw Error('Не найден подтверждённый отряд для выбранных условий.')
+ const snapshot=makeComparisonSnapshot(best,m,{profile:{id:plan.profileId,name:plan.profileName},build:plan.build,proofValid:completeTeamResultProof({results:[best]},true)})
+ if(!snapshot)throw Error('Не удалось подтвердить результат отряда.')
+ const scratch=createTeamTabResultCache(),key=scratch.key(b,plan.build)
+ scratch.remember(key,out,b.objective,plan.pins)
+ const compact=scratch.read(key),{inventory:unused,...settings}=b
+ return {snapshot,compact,settings,pins:plan.pins}
+}
+function mergeComparisonResultForProfile(){
+ const p=comparisonQueuedResults.get(localActive)
+ if(!p||!p.compact||p.snapshot.build!==teamRecentBuild()||!teamResultCache.scopeId())return null
+ const key=teamResultCache.key({...p.settings,inventory:true},p.snapshot.build)
+ if(!teamResultCache.remember(key,p.compact,p.settings.objective,p.pins))return null
+ comparisonQueuedResults.delete(localActive)
+ return teamResultCache.recentRequest(key,p.snapshot.build)?key:null
+}
+async function startCrossComparison(){
+ if(comparisonRunning||running||liveReplays.size||localInventoryBusy||scoreServiceChanged||!comparisonPlans.A||!comparisonPlans.B||
+  comparisonPlans.A.profileId===comparisonPlans.B.profileId||!historyRevision())return
+ const plans=[comparisonPlans.A,comparisonPlans.B]
+ if(plans.some(p=>p.build!==teamRecentBuild()||p.revision!==historyRevision()||!localProfiles.some(x=>x.id===p.profileId))){
+  comparisonProgress='Сохранённые параметры устарели. Добавь оба расчёта заново.';renderCrossProfileComparison();return
+ }
+ comparisonSlots.A=comparisonSlots.B=null
+ for(const p of plans)comparisonQueuedResults.delete(p.profileId)
+ comparisonRunning=true;comparisonProgress='Готовлю расчёт A… Настройки обоих отрядов зафиксированы.';renderLocalProfiles();renderCrossProfileComparison()
+ try{
+  const queue=createComparisonQueue(plans,{run:async(plan,{signal,index})=>{
+   const out=await runComparisonJob(plan,{signal,index,scoreFetch:(url,opts)=>comparisonFetch(plan.revision,url,opts),onProgress:job=>{
+    if(!comparisonRunning)return
+    const count=Number.isFinite(job.done)&&Number.isFinite(job.total)&&job.total>0?' · '+fmt(job.done)+' / '+fmt(job.total):''
+    comparisonProgress='Отряд '+plan.slot+' ('+(index+1)+' из 2): '+(job.label||'Расчёт')+count
+    $('cross-compare-progress').textContent=comparisonProgress
+   }})
+   return confirmQueuedComparison(plan,out)
+  },onProgress:state=>{
+   for(const {plan,result} of state.results??[]){comparisonSlots[plan.slot]=result.snapshot;if(result.compact){comparisonQueuedResults.delete(plan.profileId);comparisonQueuedResults.set(plan.profileId,result);while(comparisonQueuedResults.size>2)comparisonQueuedResults.delete(comparisonQueuedResults.keys().next().value)}}
+   if(state.status==='running')comparisonProgress='Расчёт '+state.plan.slot+' ('+(state.index+1)+' из 2)…'
+   if(state.status==='cancelling')comparisonProgress='Останавливаю сравнение…'
+   if(state.status==='failed')comparisonProgress='Сравнение не завершено, отряд '+(state.plan?.slot??'?')+': '+(state.error?.message||'Ошибка симулятора.')
+   renderCrossProfileComparison()
+  }})
+  activeComparisonQueue=queue
+  const done=await queue.start()
+  comparisonProgress=done.status==='completed'?'Оба отряда рассчитаны.':done.status==='cancelled'?
+   'Сравнение остановлено. Показаны только завершённые расчёты.':comparisonProgress.startsWith('Сравнение не завершено')?comparisonProgress:'Сравнение не завершено: '+(done.error?.message||'Ошибка симулятора.')
+ }catch(err){comparisonProgress='Сравнение не завершено: '+(err?.message||'Ошибка симулятора.')}
+ finally{
+  activeComparisonQueue=null;comparisonRunning=false
+  if(!scoreServiceChanged)mergeComparisonResultForProfile()
+  else status(comparisonProgress,true)
+  renderLocalProfiles();renderCrossProfileComparison()
+ }
 }
 // Rank only complete confirmed runs; a preview or an abbreviated comparison
 // must never outrank a measured lineup.
@@ -1755,7 +2070,7 @@ function teamSearchRequest(){
  return {inventory:goodForRequest(),...(customRotation?{customRotation}:{}),carry,locked:fixed,excluded:excludedKeys(),rounds:Number($('rounds').value),objective:$('dps-goal').value,rvPrior:$('rv-prior-search').checked,artifactLevelFilter:$('artifact-level-filter').checked,targetLevel:Number($('target-level').value),targetResistancePct:Number($('target-resistance').value),mode:useManual?'gear':$('mode').value,freezable:$('freezable').value==='true'}
 }
 $('query').addEventListener('submit',async e=>{
- e.preventDefault();if(!teamCapabilitiesSettled||!caps?.mainDpsRequired||!inventory||!sharedInventoryFresh||!isLocal||running)return
+ e.preventDefault();if(!teamCapabilitiesSettled||!caps?.mainDpsRequired||!inventory||!sharedInventoryFresh||!isLocal||running||localInventoryBusy||comparisonRunning)return
  const fixed=locks.map(s=>s.value).filter(Boolean)
  const carry=$('carry').value, selected=carryMode(carry), useManual=manualActive()
  if(fixedActive()&&fixed.length!==3){status('Выбери трёх союзников.',true);return}
@@ -1813,7 +2128,12 @@ async function init(){
  if(!isLocal){status('Открой страницу через локальный сервер (localhost). Инвентарь не отправляется на внешние сайты.',true);return}
  try{const r=await fetch('/api/team-optimizer/capabilities',{cache:'no-store'});if(!r.ok||!r.headers.get('content-type')?.includes('json'))throw Error('no api');caps=await r.json();$('server-upgrade').hidden=!!(caps.mainDpsRequired&&caps.jobProgress&&caps.customRotation&&caps.allEligibleTeams&&Array.isArray(caps.engineCarries));$('cancel').textContent=caps.jobProgress?'Остановить поиск':'Не ждать результат';if(!Array.isArray(caps.rvDpsCarries)){$('rv-prior-search').checked=false;$('rv-prior-search').disabled=true;}if(!caps.peakObjective){$('dps-goal').value='average';$('dps-goal').querySelector('option[value=peak]').disabled=true;}if(caps.available===false)throw Error('unavailable');if(inventory){const old=$('carry').value;const keys=charKeys(), ready=keys.find(k=>carryMode(k)==='automatic')||keys.find(k=>carryMode(k)==='manual');fillCarryOptions(carryMode(old)==='unavailable'&&ready?ready:old);teamActiveCarry=$('carry').value;applyEnemyDefault();refreshLocks()}}
  catch{if(!inventory)status('Локальный сервис поиска не отвечает. Запусти launcher и обнови страницу.',true)}
- finally{teamCapabilitiesSettled=true;if(inventory){refreshLocks();if(caps?.build&&sharedInventoryFresh&&!resumeVisibleGoView())recoverPreviousTeamResult()}}
+ finally{teamCapabilitiesSettled=true;if(inventory){refreshLocks();if(caps?.build&&sharedInventoryFresh&&!resumeVisibleGoView()&&!resumeStandaloneProfileView())recoverPreviousTeamResult()}}
 }
+$('queue-compare-a').onclick=()=>queueComparisonPlan('A')
+$('queue-compare-b').onclick=()=>queueComparisonPlan('B')
+$('cross-compare-run').onclick=()=>void startCrossComparison()
+$('cross-compare-cancel').onclick=()=>activeComparisonQueue?.cancel()
 refreshVisualSelectors()
 init()
+if(!embedded){queueMicrotask(initLocalProfiles);window.addEventListener('pagehide',()=>activeComparisonQueue?.cancel())}

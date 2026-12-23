@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.2-beta
+- Import multiple GOOD/JSON files, save them locally and switch between named inventories.
+- Inventory-specific current-session optimization history; no reuse across different profiles.
+- Compare two verified team results from different inventories, or calculate two captured requests sequentially with cancellation and comparable-condition DPS deltas.
+- No changes to the native simulator or rotation data.
+
 ## v0.1.1-beta
 - Windows x64 portable archive includes the verified Node.js runtime and the same paired simulation engine.
 - Simplified player instructions and separate developer build guide.

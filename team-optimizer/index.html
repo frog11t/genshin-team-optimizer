@@ -1,9 +1,15 @@
 <!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Оптимизация отряда · Genshin Optimizer</title><link rel="stylesheet" href="./style.css?v=team-exclusions1&recent-results=3&local-draft=1&copy-controls=1&simpler=1&off-set-upgrade=1&compact-controls=1&global-results=1&carry-portraits=1"><link rel="stylesheet" href="./detail-dashboard.css?v=1"><script src="./detail-dashboard.js?v=1"></script><script src="./icons.js?v=equipped3"></script><script src="./artifact-rv.js?v=carries1"></script><script type="module" src="./app.js?v=team-exclusions1&session-results=1&import-resilience=1&cold-guards=1&recent-results=3&local-draft=1&copy-controls=1&main-dd=1&active-db=1&traveler-forms=1&artifact-minimum=1&simpler=1&off-set-upgrade=1&history-top-five=1&global-results=1&carry-portraits=1&dashboard=1"></script></head>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Оптимизация отряда · Genshin Optimizer</title><link rel="stylesheet" href="./style.css?v=team-exclusions1&recent-results=3&local-draft=1&copy-controls=1&simpler=1&off-set-upgrade=1&compact-controls=1&global-results=1&carry-portraits=1&inventory-profiles=1&compare=1"><link rel="stylesheet" href="./detail-dashboard.css?v=1"><script src="./detail-dashboard.js?v=1"></script><script src="./icons.js?v=equipped3"></script><script src="./artifact-rv.js?v=carries1"></script><script type="module" src="./app.js?v=team-exclusions1&session-results=1&import-resilience=1&cold-guards=1&recent-results=3&local-draft=1&copy-controls=1&main-dd=1&active-db=1&traveler-forms=1&artifact-minimum=1&simpler=1&off-set-upgrade=1&history-top-five=1&global-results=1&carry-portraits=1&dashboard=1&inventory-profiles=1&compare=1"></script></head>
 <body><main>
 <header class="hero"><h1>Оптимизировать отряд</h1></header>
 <section aria-labelledby="h-import"><div class="sec"><span>01</span><h2 id="h-import">Твой инвентарь</h2></div>
-<div class="upload"><label class="button secondary" id="upload-label" for="upload">Открыть GOOD / JSON</label><input type="file" id="upload" accept=".json,application/json"><button class="secondary" id="active" type="button" hidden>Обновить базу GO</button><button class="secondary" id="open-go-import" type="button" hidden>Импорт в GO</button><strong id="counts">База не выбрана</strong></div>
+<div class="upload"><label class="button secondary" id="upload-label" for="upload">Добавить GOOD / JSON</label><input type="file" id="upload" accept=".good,.json,application/json" multiple><button class="secondary" id="active" type="button" hidden>Обновить базу GO</button><button class="secondary" id="open-go-import" type="button" hidden>Импорт в GO</button><strong id="counts">База не выбрана</strong></div>
+<div id="local-inventory-controls" class="inventory-controls" hidden>
+ <label for="inventory-profile">Инвентарь<select id="inventory-profile" disabled><option value="">Нет сохранённых инвентарей</option></select></label>
+ <button class="secondary" id="inventory-rename" type="button" disabled>Переименовать</button>
+ <button class="secondary" id="inventory-remove" type="button" disabled>Удалить</button>
+ <p id="inventory-profile-note" class="note" aria-live="polite"></p>
+</div>
 </section>
 <form id="query"><section aria-labelledby="h-build"><div class="sec"><span>02</span><h2 id="h-build">Кого подбираем</h2></div>
 <div class="grid build-controls"><div class="carry-control"><label id="carry-label" for="carry-trigger">Главный герой</label>
@@ -33,7 +39,14 @@
 </details>
 <div class="manual-rotation" id="manual-setup" hidden><label>Своя ротация<textarea id="manual-rotation" rows="4" maxlength="5000" spellcheck="false" placeholder="Команды одного круга"></textarea></label><div class="actor-tokens" id="manual-actors" aria-label="Имена персонажей для ротации"></div></div>
 <div class="custom-next" id="custom-next" hidden><span id="custom-next-name"></span><button type="button" class="secondary" id="custom-next-clear">Убрать из поиска</button></div>
-<div class="actions"><button id="start" class="primary" type="submit" disabled>Оптимизировать отряд</button><button type="button" class="secondary" id="cancel" hidden>Остановить поиск</button></div></section></form>
+<div class="actions"><button id="start" class="primary" type="submit" disabled>Оптимизировать отряд</button><button type="button" class="secondary" id="cancel" hidden>Остановить поиск</button></div><div id="cross-compare-queue-controls" class="actions cross-compare-queue-actions" hidden><button id="queue-compare-a" type="button" class="secondary" disabled>Добавить расчёт A</button><button id="queue-compare-b" type="button" class="secondary" disabled>Добавить расчёт B</button></div></section></form>
+<section id="cross-team-compare" aria-labelledby="h-cross-compare" hidden>
+ <div class="sec"><span>⇄</span><h2 id="h-cross-compare">Сравнение отрядов</h2></div>
+ <div id="cross-compare-slots" class="cross-compare-slots"></div>
+ <div id="cross-compare-deltas" aria-live="polite"></div>
+ <div class="actions"><button id="cross-compare-run" class="primary" type="button" disabled hidden>Рассчитать оба по очереди</button><button id="cross-compare-cancel" class="secondary" type="button" hidden>Остановить сравнение</button></div>
+ <p id="cross-compare-progress" role="status" aria-live="polite"></p>
+</section>
 <dialog id="carry-picker" aria-labelledby="carry-picker-title">
  <div class="carry-picker-head"><h2 id="carry-picker-title">Главный герой</h2><button id="carry-close" class="secondary" type="button" aria-label="Закрыть выбор героя">×</button></div>
  <input type="search" id="carry-filter" aria-label="Поиск главного героя" aria-controls="carry-choice-grid" placeholder="Найти по имени" autocomplete="off" enterkeyhint="search" autofocus>
