@@ -97,6 +97,137 @@ const skirkExitCandidates = new Set([
   'Diona|Mika|SangonomiyaKokomi',
 ]);
 
+// The KQM Skirk team examples use Furina/Mona/Yelan/Xingqiu Q to supply
+// their respective DMG bonus, Omen, or coordinated attacks. Try a *separate*
+// sustained variant with those Qs every cycle; a peak-focused or budget
+// build can still use the unchanged permissive profiles. Only add further
+// support requirements for the explicit guide teams. In particular,
+// Vodyanitsa's Q is optional, and the Escoffier/Charlotte or
+// Escoffier/Vodyanitsa Q alternations must remain legal.
+const skirkCadenceSource='https://keqingmains.com/q/skirk-quickguide/#Example_Teams';
+const skirkCadenceTeams=new Map([
+  ['Escoffier|Furina|Vodyanitsa',['Escoffier']],
+  ['Escoffier|Furina|Mona',['Escoffier']],
+  ['Escoffier|Furina|Yelan',['Escoffier']],
+  ['Escoffier|Furina|Shenhe',['Escoffier','Shenhe']],
+  ['Charlotte|Furina|Vodyanitsa',['Charlotte']],
+  ['Rosaria|Vodyanitsa|Xingqiu',['Rosaria']],
+  ['Dahlia|Rosaria|Vodyanitsa',['Dahlia','Rosaria']],
+]);
+function skirkSustainedVariant(candidate,v){
+  // Keep the added lane bounded: the natural short-series rotation and, on
+  // C2+, the distinct no-walk combo, for each existing TTDS handoff.
+  if(v.id!=='no-n5'&&v.id!=='cross-c2-no-walk-natural')return null;
+  const allies=candidate.members.slice(1);
+  const required=allies.filter(k=>['Furina','Mona','Yelan','Xingqiu'].includes(k));
+  required.push(...(skirkCadenceTeams.get([...allies].sort().join('|'))??[]));
+  // Don't accidentally require an ability that this rotation doesn't use.
+  const present=required.filter(k=>candidate.body.includes(q(supports[k].sim)));
+  if(!present.length||present.length!==required.length)return null;
+  const steps=candidate.steps.map(s=>present.includes(s.character)
+    ? {...s,actions:s.actions+'; Q обязательна в каждом круге'}
+    : s);
+  return {...candidate,
+    id:candidate.id+'-sustained-q',
+    label:candidate.label+' · Q поддержки каждый круг',
+    requiredBursts:{...candidate.requiredBursts,...Object.fromEntries(present.map(k=>[k,1]))},
+    steps,instructions:steps.map(s=>s.character+': '+s.actions).join(' → '),
+    sources:[...new Set([...(candidate.sources??[candidate.source]),skirkCadenceSource])],
+    description:'Отдельный вариант на стабильные круги: симуляция не засчитывается, если обязательная Q пропущена. Исходный вариант с Q по готовности остаётся доступным.',
+  };
+}
+
+// KQM's on-field Mavuika Vape examples use Bennett EQ every cycle.
+// The Mona version is a source-informed adaptation, not a KQM sample team.
+// Native replay in this exact roster/TTDS handoff showed the conditional
+// Bennett Q guard silently skipped about half of second-cycle bursts; literal
+// Q queued at the same step gave 2/2 Qs with no extra rotation duration.
+// Keep this single verified optional profile, not a universal Q mandate.
+const mavuikaBennettCadenceSource='https://keqingmains.com/q/mavuika-quickguide/#Example_Teams';
+function mavuikaBennettSustainedVariant(candidate){
+  if(candidate.id!=='generated-mavuika-cross-long-control-natural-ttds-mona'||
+     candidate.members.slice(1).sort().join('|')!=='Bennett|Mona|Xilonen')return null;
+  const guard='if .bennett.burst.ready { bennett burst; }';
+  if(candidate.body.split(guard).length!==2)return null;
+  const steps=candidate.steps.map(step=>step.character==='Bennett'
+    ? {...step,actions:'E при готовности, Q в каждом круге'}:step);
+  return {...candidate,
+    id:candidate.id+'-bennett-sustained-q',
+    label:candidate.label+' · Q Беннета каждый круг',
+    body:candidate.body.replace(guard,'bennett burst;'),
+    requiredBursts:{...candidate.requiredBursts,Mavuika:1,Bennett:1},
+    steps,instructions:steps.map(s=>s.character+': '+s.actions).join(' → '),
+    sources:[...new Set([...(candidate.sources??[candidate.source]),mavuikaBennettCadenceSource])],
+    description:'Проверяемый вариант на стабильный бафф Беннета: его Q и Q Мавуики обязательны в каждом круге; Q Моны остаётся по готовности. Исходный вариант сохранён.'
+  };
+}
+
+// Source-informed, executable support orders. Unlike the original generated
+// conditional E/Q windows, the literal actions queue real abilities. Native
+// gcsim waits for readiness (including particles and cooldowns); if a build
+// cannot execute the required Q within its real round horizon, it fails instead
+// of becoming a deceptively high first-window peak. These remain challengers,
+// never assumed winners, and do not alter the original profiles/peak metric.
+const skirkStep=(character,acts,actions)=>({character,acts,actions});
+const skirkFurina=skirkStep('Furina','skill,dash,burst','E с отменой рывком → Q');
+const skirkEscoffier=skirkStep('Escoffier','skill,burst','E → Q');
+const skirkVodyanitsa=skirkStep('Vodyanitsa','skill','E');
+const skirkMona=skirkStep('Mona','skill,burst','E → Q');
+const skirkYelan=skirkStep('Yelan','skill,burst','E → Q');
+const skirkXingqiu=skirkStep('Xingqiu','skill,dash,burst,attack','E с отменой рывком → Q → N1');
+const skirkRosaria=skirkStep('Rosaria','skill,burst,attack','E → Q → N1');
+const skirkCharlotte=skirkStep('Charlotte','skill,attack,burst','E → N1 → Q');
+const skirkGuidePlans=new Map([
+  ['Escoffier|Furina|Vodyanitsa',[
+    {id:'guide-high',label:'KQM: Фурина → Эскофье → Водяница',order:[skirkFurina,skirkEscoffier,skirkVodyanitsa]},
+    {id:'guide-low',label:'KQM: сначала E Эскофье, затем Фурина',pace:true,order:[
+      skirkStep('Escoffier','skill,attack','E → N1'),skirkFurina,
+      skirkStep('Escoffier','burst','Q'),skirkVodyanitsa]},
+  ]],
+  ['Escoffier|Furina|Mona',[{id:'guide',label:'KQM: Фурина → Эскофье → Мона',order:[skirkFurina,skirkEscoffier,skirkMona]}]],
+  ['Escoffier|Furina|Yelan',[{id:'guide',label:'KQM: Фурина → Эскофье → Е Лань',order:[skirkFurina,skirkEscoffier,skirkYelan]}]],
+  ['Escoffier|Furina|Shenhe',[{id:'guide',label:'KQM: Фурина → Эскофье → Шэнь Хэ',order:[skirkFurina,skirkEscoffier,
+      skirkStep('Shenhe','skill[hold=1],burst','удержание E → Q')]}]],
+  ['Charlotte|Furina|Vodyanitsa',[{id:'guide',label:'KQM: Фурина → Шарлотта → Водяница',order:[skirkFurina,skirkCharlotte,skirkVodyanitsa]}]],
+  ['Escoffier|Mona|Vodyanitsa',[{id:'guide',label:'KQM: Водяница → Эскофье → Мона',order:[skirkVodyanitsa,skirkStep('Escoffier','skill,attack','E → N1'),skirkMona]}]],
+  ['Rosaria|Vodyanitsa|Xingqiu',[{id:'guide',label:'KQM: Син Цю → Розария → Водяница',order:[skirkXingqiu,skirkRosaria,skirkVodyanitsa]}]],
+  ['Dahlia|Rosaria|Vodyanitsa',[{id:'guide',label:'KQM: Далия → Розария → Далия → Водяница',order:[skirkStep('Dahlia','skill','E'),skirkStep('Rosaria','skill,burst','E → Q'),skirkStep('Dahlia','burst','Q'),skirkVodyanitsa]}]],
+  // These two rosters had measured second-Q losses in user export. They are
+  // composed support-module adaptations, NOT exact sample teams from KQM.
+  ['Furina|Vodyanitsa|Xingqiu',[{id:'composed-guide',label:'Фурина → Син Цю → Водяница (действия по гайдам KQM)',order:[skirkFurina,skirkXingqiu,skirkVodyanitsa],sources:['https://keqingmains.com/q/furina-quickguide/','https://keqingmains.com/q/xingqiu-quickguide/#Combos']}]],
+  ['Furina|Vodyanitsa|Yelan',[{id:'composed-guide',label:'Фурина → Е Лань → Водяница (действия по гайдам KQM)',order:[skirkFurina,skirkYelan,skirkVodyanitsa],sources:['https://keqingmains.com/q/furina-quickguide/','https://keqingmains.com/q/yelan-quickguide/#Combos']}]],
+]);
+function skirkOperationalVariants(candidate,v,holder){
+  if(v.id!=='no-n5'&&v.id!=='cross-c2-no-walk-natural')return [];
+  const allies=candidate.members.slice(1).sort().join('|');
+  const plans=skirkGuidePlans.get(allies)??[];
+  return plans.filter(plan=>
+    // Source order places the TTDS user immediately before the carry. Do not
+    // claim that another holder hands it to Skirk. For two books the existing
+    // layouts already allow testing the appropriate final actor.
+    (!holder||plan.order.at(-1).character===holder)&&(!plan.pace||v.id==='no-n5')
+  ).map(plan=>{
+    const steps=[...plan.order.map(({character,actions})=>({character,actions})),
+      candidate.steps.at(-1)]
+    const setup=plan.order.map(({character,acts})=>a(supports[character].sim,acts)).join('');
+    // KQM notes the effective 21s TTDS cooldown at low ping. This is only a
+    // minimum between setup starts for the separate low-ping variant, NOT
+    // proof of the actual TTDS handoff. The measured native buff still decides.
+    const paced=!!(plan.pace&&holder);
+    const pacing=paced?'if i>0 && f()<phase+1260 { wait(phase+1260-f()); } phase=f(); ':'';
+    const carry=a('skirk',v.combo?.actions??skirkLong);
+    const requiredBursts={Skirk:1,...Object.fromEntries(plan.order.filter(x=>/(?:^|,)burst(?:,|$)/.test(x.acts)).map(x=>[x.character,1]))};
+    const instructions=(paced?'Между началами подготовки не меньше 21 с (тайминг Эпоса). ':'')+steps.map(s=>s.character+': '+s.actions).join(' → ');
+    return {...candidate,id:candidate.id+'-'+plan.id,label:plan.label+' · '+v.label,
+      active:'skirk',body:pacing+setup+carry,steps,instructions,requiredBursts,
+      source:skirkCadenceSource,sources:[...new Set([skirkCadenceSource,...(plan.sources??[]),...(candidate.sources??[candidate.source])])],
+      description:(plan.sources?'Экспериментальное сочетание действий из гайдов отдельных героев. ':'Последовательность подготовки из примеров KQM. ')+
+        'E и обязательные Q выполняются реально, без пропуска при откате. Вариант сравнивается по результату симуляции.',
+      ...(paced?{supportOrderId:'guide-low-paced'}:{supportOrderId:plan.id}),
+    };
+  });
+}
+
 const any = (roster, group)=>roster.some(x=>group.has(x));
 const nefer = 'skill,charge,dash,charge,dash,charge,dash,skill,charge,dash,charge,dash,charge';
 const neferWithNormal = 'skill,attack,charge,dash,attack,charge,dash,attack,charge,dash,skill,attack,charge,dash,attack,charge,dash,attack,charge';
@@ -229,7 +360,7 @@ export function generatedProfiles(members, opts={}) {
   // exist, test which owner gets the handoff instead of promising both buffs.
   const layouts=ep.length?ep.sort():[null];
   const triggerNorm=any(s,normalTriggered);
-  const seen=new Set(), result=[];
+  const seen=new Set(), result=[], sustainedVariants=[], operationalVariants=[];
   const supportOrders=carry==='Skirk'?['standard','late-hydro']:carry==='Mavuika'?['standard','setup-order']:[];
   // Interleave orders per main action block so a limited search does not take
   // every support order for one combo before touching another.
@@ -299,6 +430,24 @@ export function generatedProfiles(members, opts={}) {
       const key=rotationBehaviorKey(candidate);
       if(seen.has(key))continue;
       seen.add(key);result.push(candidate);
+      if(carry==='Mavuika'){
+        const sustained=mavuikaBennettSustainedVariant(candidate);
+        if(sustained){
+          const sustainedKey=rotationBehaviorKey(sustained);
+          if(!seen.has(sustainedKey)){seen.add(sustainedKey);sustainedVariants.push(sustained);}
+        }
+      }
+      if(carry==='Skirk'){
+        const sustained=skirkSustainedVariant(candidate,v);
+        if(sustained){
+          const sustainedKey=rotationBehaviorKey(sustained);
+          if(!seen.has(sustainedKey)){seen.add(sustainedKey);sustainedVariants.push(sustained);}
+        }
+        for(const operational of skirkOperationalVariants(candidate,v,holder)){
+          const operationalKey=rotationBehaviorKey(operational);
+          if(!seen.has(operationalKey)){seen.add(operationalKey);operationalVariants.push(operational);}
+        }
+      }
     }
   }
   // Exact source-informed, native-checked two-round recovery alternative.
@@ -321,5 +470,7 @@ export function generatedProfiles(members, opts={}) {
       if(!seen.has(key))result.push(alternative)
     }
   }
-  return result;
+  // Keep the prior profiles in their original coverage order. The server
+  // reserves each alternate on the leading build separately.
+  return [...result,...sustainedVariants,...operationalVariants];
 }

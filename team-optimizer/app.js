@@ -2,6 +2,7 @@
 import {createInventoryStore,uniqueInventoryName,MAX_INVENTORIES} from './inventory-profiles.js?v=1'
 import {makeComparisonSnapshot,comparisonPair} from './profile-comparison.js?v=1'
 import {createComparisonQueue,runComparisonJob} from './comparison-queue.js?v=1'
+import {createProjectHistoryClient} from './project-history.js?v=1'
 const $ = (id) => document.getElementById(id)
 const el = (tag, text, cls) => {
   const e = document.createElement(tag)
@@ -10,7 +11,7 @@ const el = (tag, text, cls) => {
   return e
 }
 const fmt = (n, digits = 0) => Number(n).toLocaleString('ru-RU', { maximumFractionDigits: digits })
-const statNames = { hp:'HP', hp_:'HP%', atk:'АТК', atk_:'АТК%', def:'ЗАЩ', def_:'ЗАЩ%', eleMas:'МС', enerRech_:'ВЭ', critRate_:'КШ', critDMG_:'КУ', heal_:'Лечение', physical_dmg_:'Физ. урон', pyro_dmg_:'Пиро', hydro_dmg_:'Гидро', electro_dmg_:'Электро', cryo_dmg_:'Крио', geo_dmg_:'Гео', dendro_dmg_:'Дендро', anemo_dmg_:'Анемо' }
+const statNames = { hp:'HP', hp_:'HP%', atk:'АТК', atk_:'АТК%', def:'ЗАЩ', def_:'ЗАЩ%', eleMas:'МС', enerRech_:'ВЭ', critRate_:'КШ', critDMG_:'КУ', heal_:'Бонус лечения', physical_dmg_:'Физ. урон', pyro_dmg_:'Пиро', hydro_dmg_:'Гидро', electro_dmg_:'Электро', cryo_dmg_:'Крио', geo_dmg_:'Гео', dendro_dmg_:'Дендро', anemo_dmg_:'Анемо' }
 const slots = { flower:'Цветок', plume:'Перо', sands:'Часы', goblet:'Кубок', circlet:'Корона' }
 const names = {"char":{"KamisatoAyaka":"Аяка","Jean":"Джинн","TravelerM":"Итэр","Lisa":"Лиза","TravelerF":"Люмин","Barbara":"Барбара","Kaeya":"Кэйа","Diluc":"Дилюк","Razor":"Рэйзор","Amber":"Эмбер","Venti":"Венти","Xiangling":"Сян Лин","Beidou":"Бэй Доу","Xingqiu":"Син Цю","Xiao":"Сяо","Ningguang":"Нин Гуан","Klee":"Кли","Zhongli":"Чжун Ли","Fischl":"Фишль","Bennett":"Беннет","Tartaglia":"Тарталья","Noelle":"Ноэлль","Qiqi":"Ци Ци","Chongyun":"Чун Юнь","Ganyu":"Гань Юй","Albedo":"Альбедо","Diona":"Диона","Mona":"Мона","Keqing":"Кэ Цин","Sucrose":"Сахароза","Xinyan":"Синь Янь","Rosaria":"Розария","HuTao":"Ху Тао","KaedeharaKazuha":"Кадзуха","Yanfei":"Янь Фэй","Yoimiya":"Ёимия","Thoma":"Тома","Eula":"Эола","RaidenShogun":"Райдэн","Sayu":"Саю","SangonomiyaKokomi":"Кокоми","Gorou":"Горо","KujouSara":"Сара","AratakiItto":"Итто","YaeMiko":"Яэ Мико","ShikanoinHeizou":"Хэйдзо","Yelan":"Е Лань","Kirara":"Кирара","Aloy":"Элой","Shenhe":"Шэнь Хэ","YunJin":"Юнь Цзинь","KukiShinobu":"Синобу","KamisatoAyato":"Аято","Collei":"Коллеи","Dori":"Дори","Tighnari":"Тигнари","Nilou":"Нилу","Cyno":"Сайно","Candace":"Кандакия","Nahida":"Нахида","Layla":"Лайла","Wanderer":"Странник","Faruzan":"Фарузан","Yaoyao":"Яо Яо","Alhaitham":"Аль-Хайтам","Dehya":"Дэхья","Mika":"Мика","Kaveh":"Кавех","Baizhu":"Бай Чжу","Lynette":"Линетт","Lyney":"Лини","Freminet":"Фремине","Wriothesley":"Ризли","Neuvillette":"Нёвиллет","Charlotte":"Шарлотта","Furina":"Фурина","Chevreuse":"Шеврёз","Navia":"Навия","Gaming":"Ка Мин","Xianyun":"Сянь Юнь","Chiori":"Тиори","Sigewinne":"Сиджвин","Arlecchino":"Арлекино","Sethos":"Сетос","Clorinde":"Клоринда","Emilie":"Эмилия","Kachina":"Качина","Kinich":"Кинич","Mualani":"Муалани","Xilonen":"Шилонен","Chasca":"Часка","Ororon":"Оророн","Mavuika":"Мавуика","Citlali":"Ситлали","LanYan":"Лань Янь","YumemizukiMizuki":"Мидзуки","Iansan":"Иансан","Varesa":"Вареса","Escoffier":"Эскофье","Ifa":"Ифа","Skirk":"Скирк","Dahlia":"Далия","Ineffa":"Инеффа","Lauma":"Лаума","Flins":"Флинс","Aino":"Айно","Nefer":"Нефер","Durin":"Дурин","Jahoda":"Ягода","Columbina":"Коломбина","Zibai":"Цзы Бай","Illuga":"Иллуги","Varka":"Варка","Lohen":"Лоэн","Linnea":"Линнея","Nicole":"Николь","Prune":"Прюн","Sandrone":"Сандроне","Mitya":"Митя","Valeriy":"Валерий","Vodyanitsa":"Водяница","Vesna":"Весна","Alyosha":"Алёша","Odette":"Одетта","TravelerAnemoF":"Люмин (Анемо)","TravelerGeoF":"Люмин (Гео)","TravelerElectroF":"Люмин (Электро)","TravelerDendroF":"Люмин (Дендро)","TravelerHydroF":"Люмин (Гидро)","TravelerPyroF":"Люмин (Пиро)","TravelerCryoF":"Люмин (Крио)","TravelerAnemoM":"Итэр (Анемо)","TravelerGeoM":"Итэр (Гео)","TravelerElectroM":"Итэр (Электро)","TravelerDendroM":"Итэр (Дендро)","TravelerHydroM":"Итэр (Гидро)","TravelerPyroM":"Итэр (Пиро)","TravelerCryoM":"Итэр (Крио)","Somnia":"Somnia"},"weapon":{"DullBlade":"Тупой меч","SilverSword":"Серебряный меч","CoolSteel":"Холодное лезвие","HarbingerOfDawn":"Предвестник зари","TravelersHandySword":"Меч путешественника","DarkIronSword":"Тёмный железный меч","FilletBlade":"Филейный нож","SkyriderSword":"Меч небесного всадника","FavoniusSword":"Меч Фавония","TheFlute":"Меч-флейта","SacrificialSword":"Церемониальный меч","RoyalLongsword":"Меч аристократов","LionsRoar":"Драконий рык","PrototypeRancour":"Прототип: Злоба","IronSting":"Стальное жало","BlackcliffLongsword":"Черногорский длинный меч","TheBlackSword":"Чёрный меч","TheAlleyFlash":"Вспышка во тьме","SwordOfDescension":"Меч нисхождения","FesteringDesire":"Осквернённое желание","AmenomaKageuchi":"Амэнома Кагэути","CinnabarSpindle":"Киноварное веретено","KagotsurubeIsshin":"Кагоцурубэ Иссин","SapwoodBlade":"Деревянный клинок","XiphosMoonlight":"Лунное сияние ксифоса","ToukabouShigure":"Токабо сигурэ","WolfFang":"Волчий клык","FinaleOfTheDeep":"Грандиозный финал глубин","FleuveCendreFerryman":"Перевозчик Флёв Сандр","TheDockhandsAssistant":"Верфь","SwordOfNarzissenkreuz":"Меч Нарциссенкрейца","SturdyBone":"Крепкая кость","FluteOfEzpitzal":"Флейта Эспицаль","CalamityOfEshu":"Бедствие Эшу","SerenitysCall":"Зов безмятежности","MoonweaversDawn":"Рассвет прядильщицы луны","HereticsMoltenBlade":"Расплавленный клинок еретика","Emberwell":"Источник пламени","NewBough":"Новая ветвь","SilverLight":"Серебряный свет","AquilaFavonia":"Меч Сокола","SkywardBlade":"Небесный меч","FreedomSworn":"Клятва свободы","SummitShaper":"Кромсатель пиков","PrimordialJadeCutter":"Драгоценный омут","MistsplitterReforged":"Рассекающий туман","HaranGeppakuFutsu":"Харан гэппаку фуцу","KeyOfKhajNisut":"Ключ Хадж-нисут","LightOfFoliarIncision":"Свет лиственного разреза","SplendorOfTranquilWaters":"Блеск тихих вод","UrakuMisugiri":"Ураку мисугири","Absolution":"Отпущение грехов","PeakPatrolSong":"Песнь патруля пиков","Azurelight":"Лазурное сияние","AthameArtis":"Атаме артис","LightbearingMoonshard":"Светоносный осколок луны","WhitelakeFrostfeather":"Морозное перо белого озера","ExaiphanesBlade":"Клинок озарения","BeyondTheChrysalis":"За пределами кокона","WasterGreatsword":"Двуручный меч богатыря","OldMercsPal":"Лучший друг наёмника","FerrousShadow":"Металлическая тень","BloodtaintedGreatsword":"Меч драконьей крови","WhiteIronGreatsword":"Меч из белого железа","DebateClub":"Дубина переговоров","SkyriderGreatsword":"Большой меч небесного всадника","FavoniusGreatsword":"Двуручный меч Фавония","TheBell":"Меч-колокол","SacrificialGreatsword":"Церемониальный двуручный меч","RoyalGreatsword":"Королевский двуручный меч","Rainslasher":"Дождерез","PrototypeArchaic":"Прототип: Архаичный","Whiteblind":"Белая тень","BlackcliffSlasher":"Черногорская бритва","SerpentSpine":"Меч драконьей кости","LithicBlade":"Каменный меч","SnowTombedStarsilver":"Заснеженное звёздное серебро","LuxuriousSeaLord":"Благодатный владыка вод","KatsuragikiriNagamasa":"Кацурагикири Нагамаса","MakhairaAquamarine":"Аквамарин Махайры","Akuoumaru":"Акуомару","ForestRegalia":"Регалия леса","MailedFlower":"Цветок в латах","TalkingStick":"Говорящая палица","TidalShadow":"Тень волны","UltimateOverlordsMegaMagicSword":"«Магический супермеч высшего владыки»","PortablePowerSaw":"Переносная мотопила","FruitfulHook":"Плодотворный крюк","EarthShaker":"Сотрясающий землю","FlameForgedInsight":"Выкованное пламенем озарение","MasterKey":"Мастер-ключ","ForgedByTheGoldenMelody":"Творение золотой мелодии","BladeOfAtonement":"Клинок искупления","SkywardPride":"Небесное величие","WolfsGravestone":"Волчья погибель","SongOfBrokenPines":"Песнь разбитых сосен","TheUnforged":"Некованый","RedhornStonethresher":"Краснорогий камнеруб","BeaconOfTheReedSea":"Маяк тростникового моря","Verdict":"Вердикт","FangOfTheMountainKing":"Клык Горного короля","AThousandBlazingSuns":"Тысяча ослепительных солнц","GestOfTheMightyWolf":"Подвиг могучего волка","ATeaspoonOfTranscendence":"Чайная ложка трансцендентности","BeginnersProtector":"Копьё новичка","IronPoint":"Железный наконечник","WhiteTassel":"Белая кисть","Halberd":"Алебарда Миллелита","BlackTassel":"Чёрная кисть","DragonsBane":"Гроза драконов","PrototypeStarglitter":"Прототип: Звёздный блеск","CrescentPike":"Пика полумесяца","BlackcliffPole":"Черногорская пика","Deathmatch":"Смертельный бой","LithicSpear":"Каменное копьё","FavoniusLance":"Копьё Фавония","RoyalSpear":"Королевское копьё","DragonspineSpear":"Копьё Драконьего хребта","KitainCrossSpear":"Крест-копьё Китаин","TheCatch":"«Улов»","WavebreakersFin":"Режущий волны плавник","Moonpiercer":"Пронзающий луну","MissiveWindspear":"Копьё послания ветров","BalladOfTheFjords":"Баллада фьордов","RightfulReward":"Справедливая награда","DialoguesOfTheDesertSages":"Диалог пустынных мудрецов","ProspectorsDrill":"Бур рудоискателя","MountainBracingBolt":"Крепящий горы шип","FootprintOfTheRainbow":"След радуги","TamayurateiNoOhanashi":"Тамаюратэй но оханаси","ProspectorsShovel":"Лопата старателя","SacrificersStaff":"Посох жертвующей","Frostbreath":"Морозное дыхание","SongOfTheVigil":"Песнь бдения","StaffOfHoma":"Посох Хомы","SkywardSpine":"Небесная ось","VortexVanquisher":"Покоритель вихря","PrimordialJadeWingedSpear":"Нефритовый коршун","CalamityQueller":"Усмиритель бед","EngulfingLightning":"Сияющая жатва","StaffOfTheScarletSands":"Посох алых песков","CrimsonMoonsSemblance":"Очертания алой луны","LumidouceElegy":"Элегия Люмидус","SymphonistOfScents":"Симфонист ароматов","FracturedHalo":"Расколотый ореол","BloodsoakedRuins":"Окровавленные руины","DisasterAndRemorse":"Бедствие и раскаяние","ApprenticesNotes":"Записи ученика","PocketGrimoire":"Карманный гримуар","MagicGuide":"Руководство по магии","ThrillingTalesOfDragonSlayers":"Эпос о драконоборцах","OtherworldlyStory":"Потусторонняя история","EmeraldOrb":"Изумрудный шар","TwinNephrite":"Парный нефрит","FavoniusCodex":"Кодекс Фавония","TheWidsith":"Песнь странника","SacrificialFragments":"Церемониальные мемуары","RoyalGrimoire":"Королевский гримуар","SolarPearl":"Солнечная жемчужина","PrototypeAmber":"Прототип: Янтарь","MappaMare":"Морской атлас","BlackcliffAgate":"Черногорский агат","EyeOfPerception":"Око сознания","WineAndSong":"Вино и песни","Frostbearer":"Плод вечной мерзлоты","DodocoTales":"Истории Додоко","HakushinRing":"Кольцо Хакусин","OathswornEye":"Око клятвы","WanderingEvenstar":"Скитающаяся звезда","FruitOfFulfillment":"Плод восполнения","SacrificialJade":"Жертвенный нефрит","FlowingPurity":"Сверкание чистых вод","BalladOfTheBoundlessBlue":"Песнь необъятной лазури","AshGravenDrinkingHorn":"Пепельный рог","WaveridingWhirl":"Вихрь на волнах","RingOfYaxche":"Кольцо Яшче","EtherlightSpindlelute":"Лютня ткача света","BlackmarrowLantern":"Фонарь чёрной сердцевины","DawningFrost":"Рассветный иней","ClashOfKings":"Игры королей","EchoesOfTheHeart":"Отголоски сердца","WintersHeavyHeart":"Застывшее сердце зимы","SkywardAtlas":"Небесный атлас","LostPrayerToTheSacredWinds":"Молитва святым ветрам","MemoryOfDust":"Память о пыли","JadefallsSplendor":"Великолепие лазурного свода","EverlastingMoonglow":"Вечное лунное сияние","KagurasVerity":"Истина кагура","AThousandFloatingDreams":"Сновидения тысячи ночей","TulaytullahsRemembrance":"Воспоминания Тулайтуллы","CashflowSupervision":"Казначейский надзор","TomeOfTheEternalFlow":"Обряд вечного течения","CranesEchoingCall":"Звонкий клич журавля","SurfsUp":"Лови волну","StarcallersWatch":"Бдение взывающего к звёздам","SunnyMorningSleepIn":"Сон солнечным утром","VividNotions":"Переливающиеся чаяния","NightweaversLookingGlass":"Зеркало прядильщицы ночи","ReliquaryOfTruth":"Шкатулка истин","NocturnesCurtainCall":"Вызов ноктюрна","AngelosHeptades":"Гептада ангела","HymnOfTheMaelstrom":"Ода водоворота","StarsealedEdict":"Звёздный указ","HuntersBow":"Лук охотника","SeasonedHuntersBow":"Лук опытного охотника","RavenBow":"Лук ворона","SharpshootersOath":"Клятва стрелка","RecurveBow":"Изогнутый лук","Slingshot":"Рогатка","Messenger":"Посыльный","FavoniusWarbow":"Боевой лук Фавония","TheStringless":"Бесструнный","SacrificialBow":"Церемониальный лук","RoyalBow":"Королевский лук","Rust":"Ржавый лук","PrototypeCrescent":"Прототип: Полумесяц","CompoundBow":"Составной лук","BlackcliffWarbow":"Черногорский боевой лук","TheViridescentHunt":"Зелёный лук","AlleyHunter":"Охотник во тьме","FadingTwilight":"Гаснущие сумерки","MitternachtsWaltz":"Вальс Нирваны Ночи","WindblumeOde":"Ода анемонии","Hamayumi":"Хамаюми","Predator":"Хищник","MouunsMoon":"Луна Моун","KingsSquire":"Приближённый короля","EndOfTheLine":"Иссушитель","IbisPiercer":"Клюв ибиса","ScionOfTheBlazingSun":"Наследник слепящего солнца","SongOfStillness":"Мелодия покоя","Cloudforged":"Выкованный из облаков","RangeGauge":"Дальномер","FlowerWreathedFeathers":"Украшенные цветами перья","ChainBreaker":"Разбивающий цепи","SequenceOfSolitude":"Каденция одиночества","SnareHook":"Крюк силка","RainbowSerpentsRainBow":"Струны дождя радужного змея","JadeVista":"Поникшая артемизия","CovenantOfFrostAndSnow":"Завет льда и снега","BreezeborneRefrain":"Напевы нежного ветра","SkywardHarp":"Небесное крыло","AmosBow":"Лук Амос","ElegyForTheEnd":"Элегия погибели","PolarStar":"Полярная звезда","AquaSimulacra":"Аква симулякрум","ThunderingPulse":"Громовой пульс","HuntersPath":"Охотничья тропа","TheFirstGreatMagic":"Первый великий фокус","SilvershowerHeartstrings":"Сердечные струны дождя","AstralVulturesCrimsonPlumage":"Алое перо звёздного грифа","TheDaybreakChronicles":"Хроники рассвета","GoldenFrostboundOath":"Золотая клятва льда","QuantumCatalyst":"Quantum Cat-alyst"},"set":{"ResolutionOfSojourner":"Решимость временщика","BraveHeart":"Душа храбреца","DefendersWill":"Воля защитника","TinyMiracle":"Маленькое чудо","Berserker":"Берсерк","MartialArtist":"Воин","Instructor":"Инструктор","Gambler":"Азартный игрок","TheExile":"Изгнанник","Adventurer":"Искатель приключений","LuckyDog":"Везунчик","Scholar":"Учёный","TravelingDoctor":"Целитель","BlizzardStrayer":"Заблудший в метели","Thundersoother":"Усмиряющий гром","Lavawalker":"Ступающий по лаве","MaidenBeloved":"Возлюбленная юная дева","GladiatorsFinale":"Конец гладиатора","ViridescentVenerer":"Изумрудная тень","WanderersTroupe":"Странствующий ансамбль","ThunderingFury":"Громогласный рёв ярости","CrimsonWitchOfFlames":"Горящая алая ведьма","NoblesseOblige":"Церемония древней знати","BloodstainedChivalry":"Рыцарь крови","PrayersForIllumination":"Шаман огня","PrayersForDestiny":"Шаман воды","PrayersForWisdom":"Шаман молнии","PrayersToSpringtime":"Шаман льда","ArchaicPetra":"Архаичный камень","RetracingBolide":"Встречная комета","HeartOfDepth":"Сердце глубин","TenacityOfTheMillelith":"Стойкость Миллелита","PaleFlame":"Бледный огонь","ShimenawasReminiscence":"Воспоминания Симэнавы","EmblemOfSeveredFate":"Эмблема рассечённой судьбы","HuskOfOpulentDreams":"Кокон сладких грёз","OceanHuedClam":"Моллюск морских красок","VermillionHereafter":"Киноварное загробье","EchoesOfAnOffering":"Отголоски подношения","DeepwoodMemories":"Воспоминания дремучего леса","GildedDreams":"Позолоченные сны","DesertPavilionChronicle":"Хроники Чертогов в пустыне","FlowerOfParadiseLost":"Цветок потерянного рая","NymphsDream":"Сон нимфы","VourukashasGlow":"Сияние Вурукаши","MarechausseeHunter":"Охотник Сумеречного двора","GoldenTroupe":"Золотая труппа","SongOfDaysPast":"Песнь былых времён","NighttimeWhispersInTheEchoingWoods":"Ночной шёпот в Лесу откликающегося эха","FragmentOfHarmonicWhimsy":"Фрагмент гармонической фантазии","UnfinishedReverie":"Незаконченные грёзы","ScrollOfTheHeroOfCinderCity":"Свиток героя сожжённого города","ObsidianCodex":"Обсидиановый фолиант","LongNightsOath":"Клятва долгой ночи","FinaleOfTheDeepGalleries":"Финал галерей глубин","NightOfTheSkysUnveiling":"Ночь открытия неба","SilkenMoonsSerenade":"Серенада шёлковой луны","AubadeOfMorningstarAndMoon":"Рассветная песнь звезды и луны","ADayCarvedFromRisingWinds":"День восходящих ветров","CelestialGift":"Дар небес","DisenchantmentInDeepShadow":"Застывшее в тени разочарование","ScarletProof":"Багряное доказательство","HeartOfTheFurnace":"Сердце горна"}}
 const label = (dict,k) => dict[k] || k || '—'
@@ -19,6 +20,7 @@ const travelerLabels={TravelerAnemo:'Анемо',TravelerGeo:'Гео',TravelerEl
 const travelerAlias=/^Traveler(?:(?:Anemo|Geo|Electro|Dendro|Hydro|Pyro|Cryo))?[FM]?$/
 for(const [key,element] of Object.entries(travelerLabels)) names.char[key]='Путешественник · '+element
 const nameOf = (k) => label(names.char,k)
+const searchNameOf=k=>nameOf(k)+' '+(globalThis.GO_TEAM_I18N?.toEnglish?.(nameOf(k))??nameOf(k))+' '+k
 const iconMap=globalThis.GO_TEAM_ICONS||{}
 function portraitAsset(k){
  if(!travelerAlias.test(k??''))return iconMap.char?.[k]||null
@@ -164,7 +166,7 @@ function renderExclusions(){
  list.replaceChildren()
  const fixed=pinnedKeys()
  for(const key of charKeys()){
-  if(search&&!folded(nameOf(key)+' '+key).includes(search))continue
+  if(search&&!folded(searchNameOf(key)).includes(search))continue
   const labelBox=el('label',null,'exclusion-option'), input=el('input')
   input.type='checkbox';input.value=key;input.checked=picked.has(key);input.disabled=fixed.has(key)
   if(input.disabled){labelBox.classList.add('pinned');labelBox.title='Уже выбран в составе'}
@@ -190,7 +192,7 @@ function paintPortraitChoices(grid,menu,query,pick,kindFor){
  grid.replaceChildren()
  for(const o of menu.options){
   const key=o.value
-  if(!key||o.disabled||q&&!folded(nameOf(key)+' '+key).includes(q))continue
+  if(!key||o.disabled||q&&!folded(searchNameOf(key)).includes(q))continue
   const b=el('button',null,'portrait-choice');b.type='button'
   b.setAttribute('aria-pressed',String(o.selected));b.append(portrait(key),el('span',nameOf(key)))
   const kind=kindFor?.(key)
@@ -270,10 +272,25 @@ function refreshRoster(){
 $('portrait-target').addEventListener('change',refreshRoster)
 $('portrait-search').addEventListener('input',refreshRoster)
 $('portrait-picker').addEventListener('toggle',()=>{if($('portrait-picker').open)refreshRoster()})
-function status(s,bad=false){$('status').textContent=s;$('status').classList.toggle('error',bad)}
-// Team result cache: tab-scoped; only verified results are persisted, never the GOOD inventory.
+function status(s,bad=false,protectedText=[]){
+ const node=$('status'),text=String(s??''),names=[...new Set(protectedText.filter(x=>typeof x==='string'&&x))].sort((a,b)=>b.length-a.length)
+ if(!names.length)node.textContent=text
+ else{
+  const parts=[];let offset=0
+  while(offset<text.length){
+   let next=-1,chosen=null
+   for(const name of names){const i=text.indexOf(name,offset);if(i>=0&&(next<0||i<next)){next=i;chosen=name}}
+   if(!chosen){parts.push(document.createTextNode(text.slice(offset)));break}
+   if(next>offset)parts.push(document.createTextNode(text.slice(offset,next)))
+   const raw=el('span',chosen);raw.setAttribute('data-i18n-skip','');parts.push(raw);offset=next+chosen.length
+  }
+  node.replaceChildren(...parts)
+ }
+ node.classList.toggle('error',bad)
+}
+// Exact result cache: fast tab-local fallback plus verified project-folder history; never persist the GOOD inventory as history.
 function createTeamTabResultCache({
- maxEntries=24,maxBytes=16*1024*1024,maxEntryBytes=8*1024*1024
+ maxEntries=24,maxBytes=16*1024*1024,maxEntryBytes=8*1024*1024,projectHistory=null
 }={}){
  const items=new Map()
  let rev=0,bytes=0,recentSerial=0,scope=null,replaying=false
@@ -304,19 +321,32 @@ function createTeamTabResultCache({
   if(!completeTeamResultProof(out,true))return null
   return build.endsWith(strictSuffix)?build:build+strictSuffix
  }
- function persist(){
+ function persist(diskKeys=[],migrationKeys=[]){
   if(!scope||replaying)return
   try{
-   const rows=[]
+   const rows=[],durable=[],migration=[],requested=new Set(diskKeys),migrateRequested=new Set(migrationKeys)
    let chars=0
    for(const [id,item] of [...items].sort((a,b)=>(b[1].recent?.serial||0)-(a[1].recent?.serial||0))){
-    if(!item.recent||rows.length>=5)continue
+    if(!item.recent)continue
     const parsed=decodeRecentKey(id)
     if(!parsed)continue
-    const row=JSON.stringify([parsed.build,parsed.settings,item.value,item.recent.pins])
+    const data=[parsed.build,parsed.settings,item.value,item.recent.pins]
+    // Never re-upload hydrated/stale rows from other tabs. Only a newly measured
+    // row or a checked session-only migration goes to the atomic server merge.
+    if(requested.has(id)&&durable.length<5)durable.push(data)
+    else if(migrateRequested.has(id)&&migration.length<5)migration.push(data)
+    if(rows.length>=5)continue
+    const row=JSON.stringify(data)
     if(row.length+chars>maxStoredChars)continue
     rows.push(row);chars+=row.length+1
    }
+   if(projectHistory?.available()){
+    if(durable.length)void projectHistory.write(scope,durable)
+    if(migration.length&&typeof projectHistory.migrate==='function')void projectHistory.migrate(scope,migration)
+   }
+   // A passive insert-only migration must not overwrite the browser's fallback
+   // snapshot: the disk may already be full of older archived entries.
+   if(!requested.size&&migrateRequested.size)return
    // Preserve previous scopes without ever loading their rows into this
    // inventory. The root stays readable by the earlier single-scope writer.
    if(!rows.length)return
@@ -348,30 +378,50 @@ function createTeamTabResultCache({
   // scopes stay in storage and must never be adopted as current computations.
   const revision=rev
   try{
-   // Hash the exact same snapshot used by the GO import bridge. No inventory data is written.
+   // A cold profile import may finish before server capabilities. Don't read
+   // or bind a project history until its verified engine revision is known.
+   if(projectHistory)await projectHistory.ready()
+   if(rev!==revision)return false
+   // Hash the full exact ordered snapshot; only its hash goes to the history API.
    const canonical=JSON.stringify(['solver-input-order-v1',profile,good])
    const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(canonical))
    if(rev!==revision)return false
-   scope=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')
+   const boundScope=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')
+   scope=boundScope
+   const disk=projectHistory?.available()?await projectHistory.read(boundScope):null
+   if(rev!==revision||scope!==boundScope)return false
    const pendingKeys=new Set(items.keys())
-   const snap=readStoredScopes().find(entry=>entry.scope===scope)
-   let restoreCount=0
-   if(snap){
-    replaying=true
-    try{
-     for(const row of snap.rows.slice().reverse()){
+   const snap=readStoredScopes().find(entry=>entry.scope===boundScope)
+   // Project rows win exact duplicate keys; session-only rows are valid fallback.
+   // Preserve older build identities without adopting them as current scores.
+   const chosen=[],seen=new Set(pendingKeys)
+   let restoreCount=0;const migrationKeys=[]
+   for(const [rows,fromSession] of [[disk??[],false],[snap?.rows??[],true]]){
+    for(const row of rows){
+     try{
       if(!Array.isArray(row)||row.length!==4)continue
       const [build,settings,out,pins]=row
       if(typeof build!=='string'||!settings||typeof settings!=='object'||typeof settings.carry!=='string'||Object.hasOwn(settings,'inventory')||!validTeamSearchResponse(out))continue
       const adoptedBuild=restoredProofBuild(build,out)
       if(!adoptedBuild)continue
       const id=key({...settings,inventory:true},adoptedBuild)
-      if(id&&!pendingKeys.has(id)&&remember(id,out,settings.objective,pins))restoreCount++
-     }
-    }finally{replaying=false}
+      if(!id||seen.has(id))continue
+      seen.add(id);chosen.push({id,settings,out,pins,fromSession})
+     }catch{/* Malformed archived entry never blocks other verified results. */}
+    }
    }
-   // A passive reload must not rewrite or evict unclassifiable old snapshots.
-   if(pendingKeys.size)persist()
+   replaying=true
+   try{
+    for(const entry of chosen.slice(0,10).reverse()){
+     try{if(remember(entry.id,entry.out,entry.settings.objective,entry.pins)){restoreCount++;if(entry.fromSession)migrationKeys.push(entry.id)}}catch{}
+    }
+    // Any results already produced in this binding stay newer than hydration.
+    for(const id of pendingKeys){const item=items.get(id);if(item?.recent)item.recent.serial=++recentSerial}
+   }finally{replaying=false}
+   // Migrate only checked session rows if the durable file was successfully read.
+   // A failed read does not silently overwrite an unknown file.
+   const writeKeys=[...pendingKeys],insertKeys=Array.isArray(disk)?migrationKeys:[]
+   if(writeKeys.length||insertKeys.length)persist(writeKeys,insertKeys)
    return restoreCount>0
   }catch{return false}
  }
@@ -426,6 +476,18 @@ function createTeamTabResultCache({
  // Large API responses retain native traces for live inspection. History only
  // needs the actor IDs, real rotations, equipped pieces, validated numbers
  // and target settings needed to interpret them. Never derive new DPS here.
+ // A live result/export keeps the full per-loadout rotation coverage ledger.
+ // Stored history needs the coverage counts, not thousands of physical item
+ // IDs/profile hashes. Summarize only at the history projection boundary.
+ function historySweepSummary(sweep){
+  if(!sweep||typeof sweep!=='object'||Array.isArray(sweep))return undefined
+  const fields=['rosters','loadouts','profiles','reused96','reused24','reusedFailed24','enumerationErrors',
+   'screened','screenFailed','confirmAttempts','confirmed','confirmFailed','resourceBlocked','lateLoadouts']
+  const summary={}
+  if(['unavailable','no-verified-loadouts','partial','complete'].includes(sweep.status))summary.status=sweep.status
+  for(const key of fields)if(Number.isSafeInteger(sweep[key])&&sweep[key]>=0)summary[key]=sweep[key]
+  return Object.keys(summary).length?summary:undefined
+ }
  function compactHistory(out,withDetail=false){
   const pick=(o,keys)=>Object.fromEntries(keys.flatMap(k=>o?.[k]===undefined?[]:[[k,o[k]]]))
   const rotation=r=>r&&pick(r,['id','baseId','label','description','body','source','sourceUrl','author','distance','mode','kind','generated','members','instructions','active','carryRole','sourceProfile'])
@@ -441,10 +503,12 @@ function createTeamTabResultCache({
    rotation:rotation(r.rotation),simulation:compactSim(r.simulation),assignments:Object.fromEntries(Object.entries(r.assignments||{}).filter(([,g])=>g).map(([k,g])=>[k,projectGear(g)])),
    ...(r.simplerRotation?{simplerRotation:{...pick(r.simplerRotation,['easeReason']),rotation:rotation(r.simplerRotation.rotation),simulation:compactSim(r.simplerRotation.simulation)}}:{})})
   const pack=r=>({...row(r),...(r.metricLeaders?{metricLeaders:Object.fromEntries(Object.entries(r.metricLeaders).map(([k,a])=>[k,row(a)]))}:{})})
+  const finalRotationSweep=historySweepSummary(out.meta?.finalRotationSweep)
   return {results:out.results.map(pack),additionalResults:list(out.additionalResults).map(pack),
-   meta:{...pick(out.meta,['objective','rounds','targetLevel','targetResistance','freezable','teamCandidates','rostersConfirmed','searchContext','rvCalibration','nativeRoundProof','historyTopFive']),historyCompact:true}}
+   meta:{...pick(out.meta,['objective','rounds','targetLevel','targetResistance','freezable','teamCandidates','rostersConfirmed','searchContext','rvCalibration','nativeRoundProof','historyTopFive']),
+    ...(finalRotationSweep?{finalRotationSweep}:{}),historyCompact:true}}
  }
- function remember(id,out,objective,rawPins){
+ function remember(id,out,objective,rawPins,{writeProject=true}={}){
   if(typeof id!=='string'||!Array.isArray(out?.results))return false
   const cleanRow=({metricLeaders,...row})=>row
   // Reuse the live ranking across both transport formats: normal rows and
@@ -467,7 +531,9 @@ function createTeamTabResultCache({
   // best averages. Retain the union once; each history view still displays five.
   const results=topFive(objective),first=results[0]
   if(!first)return false
-  let cached={results,additionalResults:topFive(other),meta:{...out.meta,historyTopFive:true},warnings:out.warnings}
+  const {finalRotationSweep:liveSweep,...otherMeta}=out.meta??{}
+  const finalRotationSweep=historySweepSummary(liveSweep)
+  let cached={results,additionalResults:topFive(other),meta:{...otherMeta,...(finalRotationSweep?{finalRotationSweep}:{}),historyTopFive:true},warnings:out.warnings}
   const team=Array.isArray(first.members)?first.members.slice(0,4).map(k=>typeof k==='string'?k:k?.key).filter(k=>typeof k==='string'&&k.length<=120):[]
   const scope=decodeRecentKey(id)
   const pins=Array.isArray(rawPins)&&rawPins.length===3&&rawPins.every(x=>typeof x==='string'&&x.length<=120)?rawPins.slice():null
@@ -487,7 +553,7 @@ function createTeamTabResultCache({
   drop(id)
   while(items.size&&(items.size>=maxEntries||bytes+size>maxBytes))drop(items.keys().next().value)
   const recentMeta=scope?{revision:scope.revision,build:scope.build,serial:++recentSerial,pins,team}:null
-  items.set(id,{value:cached,bytes:size,recent:recentMeta});bytes+=size;persist()
+  items.set(id,{value:cached,bytes:size,recent:recentMeta});bytes+=size;persist(writeProject?[id]:[])
   return true
  }
 // Recent metadata stays inside the existing bounded cache; never retain a
@@ -519,11 +585,25 @@ function createTeamTabResultCache({
   if(!recentScope(entry,build))return null
   return {settings:decodeRecentKey(id).settings,pins:entry.recent.pins?.slice()??null}
  }
- return {beginInventory,bindInventory,key,read,remember,hasRecent,recent,recentRequest,scopeId:()=>scope,stats:()=>({entries:items.size,bytes,revision:rev})}
+ return {beginInventory,bindInventory,key,read,remember,hasRecent,recent,recentRequest,scopeId:()=>scope,flush:()=>projectHistory?.flush(scope)??Promise.resolve(null),stats:()=>({entries:items.size,bytes,revision:rev})}
 }
 // Team optimizer capability / no-op setting guards v1.
-let teamCapabilitiesSettled=false
-const teamResultCache=createTeamTabResultCache()
+let teamCapabilitiesSettled=false,capabilitiesReady=Promise.resolve(),teamHistoryLoading=false,historyBindToken=0
+function showProjectHistoryNote(scope,text){
+ if(scope!==teamResultCache.scopeId())return
+ let note=$('project-history-note')
+ if(!note&&!text)return
+ if(!note){note=el('p',null,'note warn');note.id='project-history-note';note.setAttribute('role','status');$('status').after(note)}
+ note.textContent=text;note.hidden=!text
+}
+const projectHistory=createProjectHistoryClient({
+ ready:()=>capabilitiesReady,revision:historyRevision,enabled:()=>!embedded&&isLocal&&caps?.projectHistory===true&&!scoreServiceChanged,
+ onError:(scope,method,reason)=>{
+  if(reason==='revision'){scoreServiceChanged=true;clearResult();refreshTeamRecent();renderCrossProfileComparison();status('Версия оптимизатора изменилась. Обнови страницу.',true);return}
+  showProjectHistoryNote(scope,method==='PUT'?'Не удалось сохранить историю в папке проекта. Результат доступен в этой вкладке.':'Не удалось прочитать историю из папки проекта. Используется история этой вкладки.')
+ },onSuccess:(scope,method)=>{if(method==='PUT')showProjectHistoryNote(scope,'')}
+})
+const teamResultCache=createTeamTabResultCache({projectHistory})
 let teamRenderedKey=null,teamPendingKey=null,teamActiveCarry=''
 const teamCarryDrafts=new Map()
 function saveTeamCarryDraft(carry){
@@ -557,7 +637,7 @@ function teamCurrentKey(){
 }
 function recoverPreviousTeamResult(){
  const key=teamCurrentKey()
- if(!key||key===teamRenderedKey||teamPendingKey)return false
+ if(!key||key===teamRenderedKey||teamPendingKey||teamHistoryLoading)return false
  const saved=teamResultCache.read(key)
  if(!saved)return false
  teamRenderedKey=key
@@ -654,7 +734,7 @@ function refreshSearchState(){
  const carry=$('carry').value, state=carryMode(carry)
  const ready=!!caps?.mainDpsRequired&&!!inventory&&sharedInventoryFresh&&!!carry&&(manualActive()?supportsManual(carry)&&!!$('manual-rotation').value.trim():state==='automatic')
   && (!fixedActive()||locks.every(s=>s.value))
- $('start').disabled=!teamCapabilitiesSettled||!ready||!!running||!isLocal||localInventoryBusy||comparisonRunning
+ $('start').disabled=!teamCapabilitiesSettled||!ready||!!running||!isLocal||localInventoryBusy||comparisonRunning||teamHistoryLoading
  refreshTeamRecent();renderComparisonQueueControls()
 }
 $('manual-rotation').addEventListener('input',()=>{
@@ -747,6 +827,7 @@ function finishTeamRunStatus(message,bad=false){
  status(restored?'Показан прошлый результат. '+message:message,bad)
 }
 function resetInventoryState(){
+ historyBindToken++;teamHistoryLoading=false;$('project-history-note')?.remove()
  stopSearch();for(const c of liveReplays)c.abort();running=null;customNext=null;showCustomNext();generation++;teamResultCache.beginInventory();teamPendingKey=null;clearResult()
  manualDrafts.clear();manualChoices.clear();enemyChoices.clear();teamCarryDrafts.clear();teamActiveCarry='';automaticMode='search';if(carryPicker.open)carryPicker.close();carryFilter.value=''
 }
@@ -786,12 +867,16 @@ function acceptInventory(good,key=JSON.stringify(['standalone',good]),profile=em
  goViewSlot=embedded&&/^go-database-[1-4]$/.test(profile??'')?profile:null
  pendingGoView=goViewSlot?{inventory:good,generation}:null
  pendingLocalView=!embedded&&localActive?{inventory:good,generation,id:localActive}:null
+ const historyToken=++historyBindToken;teamHistoryLoading=true
  teamResultCache.bindInventory(good,profile).then(loaded=>{
-  if(inventory!==good||!teamResultCache.scopeId())return
-  if(!embedded)mergeComparisonResultForProfile()
+  if(historyToken!==historyBindToken||inventory!==good)return
+  teamHistoryLoading=false
+  if(!teamResultCache.scopeId()||scoreServiceChanged){refreshSearchState();return}
+  if(!embedded)mergeComparisonResultForProfile({hydrated:true})
+  refreshSearchState()
   if(!loaded&&!teamResultCache.hasRecent(teamRecentBuild()))return
   refreshTeamRecent();if(!running&&sharedInventoryFresh&&!resumeVisibleGoView()&&!resumeStandaloneProfileView())recoverPreviousTeamResult()
- })
+ }).catch(()=>{if(historyToken===historyBindToken){teamHistoryLoading=false;refreshSearchState()}})
  const keys=charKeys()
  const pick=keys.includes('Nefer')?'Nefer':keys.find(k=>carryMode(k)==='automatic')||keys.find(k=>carryMode(k)==='manual')||keys[0]
  options($('excluded'),keys,null,null);$('excluded-search').value='';for(const s of locks)s.replaceChildren()
@@ -813,7 +898,7 @@ function rememberStandaloneProfileView(){
 }
 function resumeStandaloneProfileView(){
  const p=pendingLocalView
- if(embedded||!p||!teamCapabilitiesSettled||!historyRevision()||!teamResultCache.scopeId())return false
+ if(embedded||!p||!teamCapabilitiesSettled||teamHistoryLoading||!historyRevision()||!teamResultCache.scopeId())return false
  pendingLocalView=null
  if(p.id!==localActive||p.inventory!==inventory||p.generation!==generation||running||teamPendingKey||lastResults)return false
  const build=teamRecentBuild(),saved=localVisibleHistory.get(p.id)
@@ -827,7 +912,7 @@ function renderLocalProfiles(){
  const controls=$('local-inventory-controls'),select=$('inventory-profile'),note=$('inventory-profile-note')
  controls.hidden=!isLocal
  select.replaceChildren(new Option(localProfiles.length?'Выбери инвентарь':'Нет сохранённых инвентарей',''),
-  ...localProfiles.map(p=>new Option(p.name,p.id)))
+  ...localProfiles.map(p=>{const o=new Option(p.name,p.id);o.setAttribute?.('data-i18n-skip','');return o}))
  select.options[0].disabled=localProfiles.length>0
  select.value=localActive??''
  const usable=!!inventoryStore&&!localInventoryBusy&&!comparisonRunning
@@ -840,7 +925,8 @@ function renderLocalProfiles(){
  note.textContent=localInventoryBusy?'Загрузка…':inventoryStore&&!inventoryStore.persistent?
   'Хранилище браузера недоступно: инвентари сохраняются только в этой вкладке.':
   localProfiles.length>=MAX_INVENTORIES?'Достигнут лимит '+MAX_INVENTORIES+' инвентарей. Удали ненужный.':
-  'Инвентари хранятся локально в этом браузере.'
+  ''
+ note.hidden=!note.textContent
  refreshSearchState()
 }
 function useStandaloneInventory(id,good){
@@ -886,7 +972,7 @@ $('upload').addEventListener('change',e=>{
  input.value=''
  if(!files.length)return
  void withLocalInventoryOperation(async()=>{
-  const failures=[];let added=0
+  const failures=[],failedNames=[];let added=0
   for(const file of files){
    try{
     if(localProfiles.length>=MAX_INVENTORIES)throw Error('Лимит '+MAX_INVENTORIES+' инвентарей.')
@@ -897,9 +983,9 @@ $('upload').addEventListener('change',e=>{
     await inventoryStore.add(profile,parsed)
     localProfiles.push(profile)
     useStandaloneInventory(profile.id,parsed);added++
-   }catch(err){failures.push(file.name+': '+(err?.message||'Ошибка импорта.'))}
+   }catch(err){failedNames.push(file.name);failures.push(file.name+': '+(err?.message||'Ошибка импорта.'))}
   }
-  if(failures.length)status((added?'Добавлено: '+added+'. ':'')+'Не удалось открыть: '+failures.join('; '),true)
+  if(failures.length)status((added?'Добавлено: '+added+'. ':'')+'Не удалось открыть: '+failures.join('; '),true,failedNames)
  },'Не удалось открыть файлы')
 })
 $('inventory-profile').addEventListener('change',()=>{
@@ -914,7 +1000,7 @@ $('inventory-profile').addEventListener('change',()=>{
 $('inventory-rename').onclick=()=>{
  const p=localProfiles.find(p=>p.id===localActive)
  if(!p||localInventoryBusy)return
- const name=window.prompt('Имя инвентаря',p.name)
+ const name=window.prompt(globalThis.GO_TEAM_I18N?.t?.('Имя инвентаря')??'Имя инвентаря',p.name)
  if(name===null||!name.trim())return
  void withLocalInventoryOperation(async()=>{
   const unique=uniqueInventoryName(name,localProfiles,p.id)
@@ -923,7 +1009,7 @@ $('inventory-rename').onclick=()=>{
 }
 $('inventory-remove').onclick=()=>{
  const p=localProfiles.find(p=>p.id===localActive)
- if(!p||localInventoryBusy||!window.confirm('Удалить сохранённую копию «'+p.name+'»? Исходный JSON-файл останется на компьютере.'))return
+ if(!p||localInventoryBusy||!window.confirm((globalThis.GO_TEAM_I18N?.t?.('Удалить сохранённую копию')??'Удалить сохранённую копию')+' «'+p.name+'»? '+(globalThis.GO_TEAM_I18N?.t?.('Исходный JSON-файл останется на компьютере.')??'Исходный JSON-файл останется на компьютере.')))return
  void withLocalInventoryOperation(async()=>{
   const next=localProfiles.find(x=>x.id!==p.id)
   const good=next?await inventoryStore.read(next.id):null
@@ -1561,7 +1647,7 @@ function resultBody(r,meta,objective,out){
  if(comparisonActions)inner.append(comparisonActions)
  const rosterDraft=draftFromMeasuredRoster(out,members,sim)
  if(rosterDraft)rotation.append(rosterDraft)
- gear.append(el('h3','Оружие и артефакты'),teamCopyControl('Копировать сборку',()=>teamCopyLoadout(r,members,inventory)))
+ gear.append(el('h3','Оружие и артефакты'),teamCopyControl('Копировать сборку',()=>teamCopyLoadout(r,members,inventory).split('\n').map(line=>globalThis.GO_TEAM_I18N?.t?.(line)??line).join('\n')))
  for(const k of members)gear.append(gearCard(k,r.assignments?.[k],sim,members,
    k===$('carry').value?meta?.rvCalibration:null,k===members[0]?r.offSetUpgrade:null))
  split.append(rotation,gear);inner.append(split)
@@ -1577,6 +1663,7 @@ function comparisonProfile(slot){return comparisonPlans[slot]?.profileId??compar
 const otherComparisonSlot=s=>s==='A'?'B':'A'
 const currentProfile=()=>localProfiles.find(p=>p.id===localActive)
 function comparisonProfileName(id,fallback){return localProfiles.find(p=>p.id===id)?.name??fallback??'Инвентарь'}
+function comparisonNameElement(id,fallback){const n=el('strong',comparisonProfileName(id,fallback),'cross-compare-name');n.setAttribute('data-i18n-skip','');return n}
 function canUseComparisonSlot(slot,id){
  if(!['A','B'].includes(slot)||!id)return false
  if(comparisonProfile(otherComparisonSlot(slot))===id){status('Второй отряд должен быть из другого инвентаря. Очисти его место или переключись на другой.',true);return false}
@@ -1625,14 +1712,14 @@ function renderCrossProfileComparison(){
   if(snap||plan){const clear=el('button','Очистить','secondary cross-compare-clear');clear.type='button';clear.disabled=comparisonRunning;clear.onclick=()=>clearComparisonSlot(slot);head.append(clear)}
   card.append(head)
   if(snap){
-   card.append(el('strong',comparisonProfileName(snap.profileId,snap.name),'cross-compare-name'))
+   card.append(comparisonNameElement(snap.profileId,snap.name))
    const roster=el('div',null,'cross-compare-roster');for(const k of snap.members)roster.append(person(k,'span','party-member'))
    card.append(roster,el('strong','Средний '+fmt(snap.average)+' DPS','cross-compare-value'),
     el('span',snap.peak===null?'Пик: нет данных':'Пик '+fmt(snap.peak)+' DPS · '+fmt(snap.peakAt,2)+' с','cross-compare-peak'),el('p',comparisonEncounterLine(snap.conditions),'note'))
    if(snap.rotation)card.append(el('p','Ротация: '+snap.rotation,'note cross-compare-name'))
   }else if(plan){
    const r=plan.request
-   card.append(el('strong',comparisonProfileName(plan.profileId,plan.profileName),'cross-compare-name'),el('div',[r.carry,...r.locked].map(nameOf).join(' · '),'cross-compare-name'),
+   card.append(comparisonNameElement(plan.profileId,plan.profileName),el('div',[r.carry,...r.locked].map(nameOf).join(' · '),'cross-compare-name'),
     el('p',(r.mode==='gear'?'Фиксированный отряд':'Автоподбор лучших союзников')+' · '+r.rounds+' кр. · цель '+r.targetLevel+' · '+fmt(r.targetResistancePct,1)+'% сопр.','note'),el('p','Готов к расчёту','note'))
   }else card.append(el('p','Добавь измеренный отряд или настрой расчёт из другого инвентаря.','note'))
   cards.append(card)
@@ -1679,7 +1766,7 @@ function queueComparisonPlan(slot){
  const p=currentProfile(),body=teamSearchRequest()
  if(!p||!body||!canUseComparisonSlot(slot,p.id))return
  comparisonSlots[slot]=null
- comparisonPlans[slot]={slot,profileId:p.id,profileName:p.name,request:structuredClone(body),build:teamRecentBuild(),revision:historyRevision(),pins:locks.map(s=>s.value)}
+ comparisonPlans[slot]={slot,profileId:p.id,profileName:p.name,scope:teamResultCache.scopeId(),request:structuredClone(body),build:teamRecentBuild(),revision:historyRevision(),pins:locks.map(s=>s.value)}
  comparisonProgress='';renderCrossProfileComparison()
  status('Расчёт '+slot+' добавлен. '+(comparisonPlans[otherComparisonSlot(slot)]?'Можно рассчитать оба отряда по очереди.':'Переключись на другой инвентарь.'))
 }
@@ -1705,11 +1792,17 @@ function confirmQueuedComparison(plan,out){
  const compact=scratch.read(key),{inventory:unused,...settings}=b
  return {snapshot,compact,settings,pins:plan.pins}
 }
-function mergeComparisonResultForProfile(){
+function mergeComparisonResultForProfile({hydrated=false}={}){
  const p=comparisonQueuedResults.get(localActive)
  if(!p||!p.compact||p.snapshot.build!==teamRecentBuild()||!teamResultCache.scopeId())return null
  const key=teamResultCache.key({...p.settings,inventory:true},p.snapshot.build)
- if(!teamResultCache.remember(key,p.compact,p.settings.objective,p.pins))return null
+ if(hydrated&&p.projectSaved&&teamResultCache.recentRequest(key,p.snapshot.build)){
+  // The recently loaded durable snapshot wins over any older in-memory queue result.
+  comparisonQueuedResults.delete(localActive);return key
+ }
+ // Queue results were already written to their exact profile scope (or failed
+ // with an explicit warning). Merging into the view must never re-upload stale rows.
+ if(!teamResultCache.remember(key,p.compact,p.settings.objective,p.pins,{writeProject:false}))return null
  comparisonQueuedResults.delete(localActive)
  return teamResultCache.recentRequest(key,p.snapshot.build)?key:null
 }
@@ -1722,6 +1815,7 @@ async function startCrossComparison(){
  }
  comparisonSlots.A=comparisonSlots.B=null
  for(const p of plans)comparisonQueuedResults.delete(p.profileId)
+ let comparisonHistorySaveFailed=false
  comparisonRunning=true;comparisonProgress='Готовлю расчёт A… Настройки обоих отрядов зафиксированы.';renderLocalProfiles();renderCrossProfileComparison()
  try{
   const queue=createComparisonQueue(plans,{run:async(plan,{signal,index})=>{
@@ -1731,7 +1825,15 @@ async function startCrossComparison(){
     comparisonProgress='Отряд '+plan.slot+' ('+(index+1)+' из 2): '+(job.label||'Расчёт')+count
     $('cross-compare-progress').textContent=comparisonProgress
    }})
-   return confirmQueuedComparison(plan,out)
+   const confirmed=confirmQueuedComparison(plan,out)
+   // Persist either profile's verified result without switching the active inventory.
+   // Capture the exact scope from plan creation, not from the current active view.
+   if(!signal.aborted&&confirmed.compact&&plan.scope&&projectHistory.available()){
+    const written=await projectHistory.write(plan.scope,[[plan.build,confirmed.settings,confirmed.compact,confirmed.pins]])
+    confirmed.projectSaved=written
+    if(!written)comparisonHistorySaveFailed=true
+   }
+   return confirmed
   },onProgress:state=>{
    for(const {plan,result} of state.results??[]){comparisonSlots[plan.slot]=result.snapshot;if(result.compact){comparisonQueuedResults.delete(plan.profileId);comparisonQueuedResults.set(plan.profileId,result);while(comparisonQueuedResults.size>2)comparisonQueuedResults.delete(comparisonQueuedResults.keys().next().value)}}
    if(state.status==='running')comparisonProgress='Расчёт '+state.plan.slot+' ('+(state.index+1)+' из 2)…'
@@ -1749,6 +1851,7 @@ async function startCrossComparison(){
   if(!scoreServiceChanged)mergeComparisonResultForProfile()
   else status(comparisonProgress,true)
   renderLocalProfiles();renderCrossProfileComparison()
+  if(comparisonHistorySaveFailed)showProjectHistoryNote(teamResultCache.scopeId(),'Не удалось сохранить историю в папке проекта. Результат доступен в этой вкладке.')
  }
 }
 // Rank only complete confirmed runs; a preview or an abbreviated comparison
@@ -2070,7 +2173,7 @@ function teamSearchRequest(){
  return {inventory:goodForRequest(),...(customRotation?{customRotation}:{}),carry,locked:fixed,excluded:excludedKeys(),rounds:Number($('rounds').value),objective:$('dps-goal').value,rvPrior:$('rv-prior-search').checked,artifactLevelFilter:$('artifact-level-filter').checked,targetLevel:Number($('target-level').value),targetResistancePct:Number($('target-resistance').value),mode:useManual?'gear':$('mode').value,freezable:$('freezable').value==='true'}
 }
 $('query').addEventListener('submit',async e=>{
- e.preventDefault();if(!teamCapabilitiesSettled||!caps?.mainDpsRequired||!inventory||!sharedInventoryFresh||!isLocal||running||localInventoryBusy||comparisonRunning)return
+ e.preventDefault();if(!teamCapabilitiesSettled||!caps?.mainDpsRequired||!inventory||!sharedInventoryFresh||!isLocal||running||localInventoryBusy||comparisonRunning||teamHistoryLoading)return
  const fixed=locks.map(s=>s.value).filter(Boolean)
  const carry=$('carry').value, selected=carryMode(carry), useManual=manualActive()
  if(fixedActive()&&fixed.length!==3){status('Выбери трёх союзников.',true);return}
@@ -2113,6 +2216,10 @@ $('query').addEventListener('submit',async e=>{
     return
    }
    teamResultCache.remember(requestKey,out,body.objective,rawPins)
+   // Do not present a completed result until its queued project-folder write
+   // settles. A profile switch during I/O must not render the old result.
+   await teamResultCache.flush()
+   if(g!==generation||scoreServiceChanged||requestKey!==teamCurrentKey())return
    teamRenderedKey=requestKey
    render(out)
   }
@@ -2135,5 +2242,5 @@ $('queue-compare-b').onclick=()=>queueComparisonPlan('B')
 $('cross-compare-run').onclick=()=>void startCrossComparison()
 $('cross-compare-cancel').onclick=()=>activeComparisonQueue?.cancel()
 refreshVisualSelectors()
-init()
+capabilitiesReady=init()
 if(!embedded){queueMicrotask(initLocalProfiles);window.addEventListener('pagehide',()=>activeComparisonQueue?.cancel())}

@@ -35,6 +35,7 @@ function table(owned){
  */
 export function proposeSupportWeaponNeighbors(inventory,members,loadout,{
  weaponTypes,characterWeaponTypes,roleProfiles,utilitySupports=[],limit=2,respectLocks=false,
+ onlyMember,inactiveBurstWeaponMembers=[],allowBorrow,protectedCharacters=[],
 }={}){
  const anchor=loadout?.assignments??loadout
  if(!Array.isArray(inventory?.weapons)||!Array.isArray(members)||members.length!==4||
@@ -49,13 +50,17 @@ export function proposeSupportWeaponNeighbors(inventory,members,loadout,{
  const noElectro=members.every(c=>{const e=gearMetadata(c).element;return e&&e!=='electro'})
  const type=w=>weaponClass(get(weaponTypes,w.key)??w.weaponType??weaponCatalogType(w.key))
  for(const c of members.slice(1)){
+  if(onlyMember&&c!==onlyMember)continue
   const assignment=get(anchor,c), prev=wp.get(String(assignment.weaponId))
   const isStarter=starter.has(prev.key)
   const dormantHakushin=noElectro&&prev.key==='HakushinRing'
+  // Passive inactivity is known only for this exact measured rotation. The
+  // original Amber's HP remains real; offer a challenger, not a forced swap.
+  const dormantAmber=prev.key==='PrototypeAmber'&&inactiveBurstWeaponMembers.includes(c)
   // A personal 4/5★ weapon can also be a poor support choice. The server
   // opts in only after observing a low-share ally in a support action window.
   // Do not shield a dormant proc; Hakushin keeps its full raw gear value.
-  if(!isStarter&&(!utilitySupports.includes(c)||fav.test(prev.key)||(support.has(prev.key)&&!dormantHakushin)))continue
+  if(!isStarter&&!dormantAmber&&(!utilitySupports.includes(c)||fav.test(prev.key)||(support.has(prev.key)&&!dormantHakushin)))continue
   const currentType=type(prev)
   const expectedType=weaponClass(get(characterWeaponTypes,c)??gearMetadata(c).weaponType??currentType)
   if(!currentType||expectedType!==currentType)continue
@@ -64,7 +69,8 @@ export function proposeSupportWeaponNeighbors(inventory,members,loadout,{
   const alreadyTTDS=members.some(k=>k!==c&&wp.get(String(get(anchor,k).weaponId)).key==='ThrillingTalesOfDragonSlayers')
   const candidates=[]
   for(const [id,w] of wp){
-   if(occupied.has(id)||weaponDataIssue(w)||starter.has(w.key)||(dormantHakushin&&w.key===prev.key)||type(w)!==expectedType||
+   if(occupied.has(id)||weaponDataIssue(w)||starter.has(w.key)||((dormantHakushin||dormantAmber)&&w.key===prev.key)||type(w)!==expectedType||
+     w.location&&w.location!==c&&(allowBorrow===false||protectedCharacters.includes(w.location))||
      respectLocks&&w.lock&&w.location!==c||numeric(w.level)<1)continue
    const v=ownedWeaponBaseStats(w), scaled=numeric(v?.secondary?.value), sub=v?.secondary?.key
    const i=p.weapons.indexOf(w.key), preferred=i<0?0:Math.max(2,16-i*4)

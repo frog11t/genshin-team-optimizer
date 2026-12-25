@@ -84,6 +84,7 @@ export function builtinRotations(inventory,members,_loadout){
    active:r.active, body:r.body, kind:'curated', source:r.link, sourceAuthor:r.author,carryRole:r.role,
    distance:r.distance??2.4, ...(Number.isInteger(r.settleFrames)&&r.settleFrames>=0&&r.settleFrames<=180?{settleFrames:r.settleFrames}:{}),
    ...(r.requiredBursts?{requiredBursts:r.requiredBursts}:{}),
+   ...(r.gearCoverage==='all-drafts'?{gearCoverage:r.gearCoverage}:{}),
    steps:r.moves.map(x=>({character:x[0],actions:x[1]})),
    instructions:'Последовательность адаптирована из указанного источника; расчёт использует экипировку и параметры твоего отряда.',
    description:r.description??'Локально проверенный по двум кругам сценарий из открытого источника. Не замер в игре, эффекты контролируются симуляцией.',

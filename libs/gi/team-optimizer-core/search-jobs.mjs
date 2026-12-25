@@ -2,11 +2,11 @@
 import {randomUUID} from 'node:crypto'
 const labels=Object.freeze({
  queued:'Подготовка', roster:'Поиск составов', gear:'Подбор экипировки', screen:'Первые симуляции', rv:'Калибровка весов роллов',
- rvGear:'Дополнительные сборки по RV', rvCheck:'Симуляции вариантов RV', supportGear:'Варианты сетов поддержки', supportCheck:'Симуляции сетов поддержки', supportWeaponCheck:'Проверка оружия поддержки', supportGiftCheck:'Проверка сетов и оружия поддержки', confirm:'Подтверждение финалистов',
- confirmRetry:'Повторная проверка', comparison:'Сравнение со сборкой', finish:'Завершено',
+ rvGear:'Дополнительные сборки по RV', rvCheck:'Симуляции вариантов RV', carryGear:'Дополнительные билды основного ДД', carryCheck:'Симуляции билдов основного ДД', supportGear:'Варианты сетов поддержки', supportCheck:'Симуляции сетов поддержки', inactiveGear:'Подбор альтернатив неактивных бонусов', inactiveCheck:'Проверка альтернатив неактивных бонусов', supportWeaponCheck:'Проверка оружия поддержки', supportGiftCheck:'Проверка сетов и оружия поддержки', confirm:'Подтверждение финалистов',
+ confirmRetry:'Повторная проверка', finalRotationScreen:'Проверка всех ротаций с выбранной экипировкой', finalRotationConfirm:'Подтверждение лучших ротаций с выбранной экипировкой', comparison:'Сравнение со сборкой', finish:'Завершено',
 })
 const secondsPerUnit=(ms,n)=>n>=1&&ms>=150?ms/(1000*n):null
-export function createSearchJobs({activeLimit,canStart,onStart,onFinish,run,clock=()=>Date.now(),id=randomUUID,maxJobs=10,ttl=180000,timeout=1200000}){
+export function createSearchJobs({activeLimit,canStart,onStart,onFinish,run,clock=()=>Date.now(),id=randomUUID,maxJobs=10,ttl=180000,timeout=2400000}){
  const jobs=new Map()
  const sweep=()=>{
    for(const [key,j] of jobs)if(j.finished!=null&&clock()-j.finished>ttl)jobs.delete(key)
@@ -32,12 +32,12 @@ export function createSearchJobs({activeLimit,canStart,onStart,onFinish,run,cloc
    const firstRate=j.rates.screen||(j.stage==='screen'?rate:null)
    const finalRate=j.rates.confirm||(j.stage==='confirm'?rate:null)||(firstRate?firstRate*3.5:null)
    if(stageRemaining!==null&&finalRate){
-     const stages=['queued','roster','gear','screen','rv','rvGear','rvCheck','supportGear','supportCheck','supportWeaponCheck','supportGiftCheck','confirm','confirmRetry','comparison','finish'], i=stages.indexOf(j.stage)
+     const stages=['queued','roster','gear','screen','rv','rvGear','rvCheck','supportGear','supportCheck','inactiveGear','inactiveCheck','supportWeaponCheck','supportGiftCheck','carryGear','carryCheck','confirm','confirmRetry','finalRotationScreen','finalRotationConfirm','comparison','finish'], i=stages.indexOf(j.stage)
      const add=(key,mult)=>i<stages.indexOf(key)&&Number.isFinite(j.plan[key])?j.plan[key]*mult:0
      const gearRate=j.rates.gear
      searchRemaining=Math.ceil(stageRemaining+add('rv',firstRate||finalRate)+add('rvGear',j.rates.rvGear||gearRate||0)+
-       add('rvCheck',firstRate||finalRate)+add('supportGear',j.rates.supportGear||gearRate||0)+
-       add('supportCheck',firstRate||finalRate)+add('supportWeaponCheck',firstRate||finalRate)+add('supportGiftCheck',firstRate||finalRate)+add('confirm',finalRate)+add('confirmRetry',2*finalRate)+add('comparison',finalRate*1.6))
+       add('rvCheck',firstRate||finalRate)+add('carryGear',j.rates.carryGear||gearRate||0)+add('carryCheck',firstRate||finalRate)+add('supportGear',j.rates.supportGear||gearRate||0)+
+       add('supportCheck',firstRate||finalRate)+add('inactiveGear',j.rates.inactiveGear||gearRate||0)+add('inactiveCheck',firstRate||finalRate)+add('supportWeaponCheck',firstRate||finalRate)+add('supportGiftCheck',firstRate||finalRate)+add('confirm',finalRate)+add('confirmRetry',2*finalRate)+add('finalRotationScreen',firstRate||finalRate)+add('finalRotationConfirm',finalRate*2)+add('comparison',finalRate*1.6))
    }
    return {stageRemaining,searchRemaining}
  }

@@ -34,3 +34,19 @@ export function reserveRotationCoverage(requests) {
  }
  return new Set([...firstPerGear.values(),...leadingGearProfiles])
 }
+
+// An explicitly tagged, source-backed recovery sequence depends on the
+// equipment available to its exact roster (e.g. catching particles only helps
+// when ER is adequate). Preserve the ordinary per-roster screen and append
+// only missing gear/profile pairs. Do not broaden every curated rotation.
+export const allDraftRecovery=p=>p?.kind==='curated'&&p.gearCoverage==='all-drafts'&&
+ typeof p.source==='string'&&p.source.length>0&&Object.values(p.requiredBursts??{}).some(n=>Number.isInteger(n)&&n>0)
+export function missingAllDraftRecovery(requests,ordinary,identity){
+ const seen=new Set(ordinary.map(identity)),out=[]
+ for(const r of requests){
+  if(!allDraftRecovery(r.p))continue
+  const key=identity(r)
+  if(!seen.has(key)){seen.add(key);out.push(r)}
+ }
+ return out
+}

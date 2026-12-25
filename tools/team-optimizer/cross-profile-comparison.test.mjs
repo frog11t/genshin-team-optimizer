@@ -223,8 +223,8 @@ function appComparisonHarness(){
  const requests=plans(),a=measured(),b=measured({members:rosterB,average:130000,peak:160000})
  const profileData=new Map([[profileA.id,{inventory:requests[0].request.inventory,result:out(a,{rounds:2})}],
   [profileB.id,{inventory:requests[1].request.inventory,result:out(b,{rounds:2})}]])
- const seen=[],statusLog=[],store=new Map()
- const cache={key:body=>JSON.stringify({...body,inventory:true}),remember(key,o){store.set(key,o)},read:key=>store.get(key),recentRequest:key=>store.get(key),scopeId:()=> 'scope'}
+ const seen=[],statusLog=[],store=new Map(),diskWrites=[]
+ const cache={key:body=>JSON.stringify({...body,inventory:true}),remember(key,o){store.set(key,o);return true},read:key=>store.get(key),recentRequest:key=>store.get(key),scopeId:()=>ctx.localActive===profileA.id?'a'.repeat(64):'b'.repeat(64)}
  const ctx=vm.createContext({
   $, embedded:false,isLocal:true,comparisonRunning:false,localInventoryBusy:false,running:null,teamPendingKey:null,liveReplays:new Set(),
   scoreServiceChanged:false,inventory:profileData.get(profileA.id).inventory,localActive:profileA.id,
@@ -237,7 +237,7 @@ function appComparisonHarness(){
   rankedResultGroups:o=>o.results.map(r=>({leaders:{average:r,peak:r}})),rankResultGroups:g=>g,
   teamSearchRequest:()=>({...requests.find(x=>x.profileId===ctx.localActive).request,locked:[],excluded:[],mode:'search'}),
   createTeamTabResultCache:()=>{let o;return {key:()=> 'scratch',remember(_k,x){o=x},read:()=>o}},
-  teamResultCache:cache,restoreTeamRecent:()=>true,renderLocalProfiles(){},status:(text,bad)=>statusLog.push({text,bad}),
+  projectHistory:{available:()=>true,write:async(scope,rows)=>{diskWrites.push({scope,rows});return true}},teamResultCache:cache,restoreTeamRecent:()=>true,renderLocalProfiles(){},status:(text,bad)=>statusLog.push({text,bad}),
   fetch:async(url,opts)=>{
    assert.equal(url,'/api/team-optimizer/jobs');assert.equal(opts.method,'POST')
    assert.equal(opts.headers['X-Optimizer-History-Revision'],build)
@@ -252,7 +252,7 @@ function appComparisonHarness(){
   ctx.localActive=id;ctx.inventory=profileData.get(id).inventory;ctx.lastResults=profileData.get(id).result
   ctx.teamRenderedKey='key-'+id
  }
- return {ctx,seen,statusLog,origin,switchTo,profileData}
+ return {ctx,seen,statusLog,origin,switchTo,profileData,diskWrites}
 }
 test('actual UI pin rejects stale card even after switching account and preserves exact A/B identity',()=>{
  const h=appComparisonHarness(),{ctx}=h
@@ -283,6 +283,9 @@ test('actual UI queue captures two profiles, completes both transport jobs and m
  assert.equal(ctx.comparisonSlots.B.average,130000)
  assert.equal(ctx.comparisonRunning,false)
  assert.equal(ctx.activeComparisonQueue,null)
+ assert.deepEqual(h.diskWrites.map(x=>x.scope),['a'.repeat(64),'b'.repeat(64)])
+ assert.deepEqual(h.diskWrites.map(x=>x.rows[0][2].results[0].simulation.dps),[100000,130000])
+ assert.ok(h.diskWrites.every(x=>!Object.hasOwn(x.rows[0][1],'inventory')))
 })
 
 test('malformed member field is rejected without throwing; mismatched seed prevents direct delta',()=>{

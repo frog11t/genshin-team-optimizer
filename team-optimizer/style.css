@@ -360,11 +360,12 @@ input[type=number]{width:100%;padding:9px;border:1px solid #50636e;border-radius
 
 /* Global ordering for the already-confirmed result list. */
 .result-ranking { display:flex;align-items:center;justify-content:flex-start;gap:8px 12px;flex-wrap:wrap;margin:.55rem 0 .6rem; }
-.result-ranking-label { color:#c7dce2;font-size:.88rem;font-weight:650; }
+/* Keep the result controls compact; group retains its accessible sorting label. */
+#result-coverage,.result-ranking-label { display:none!important; }
 .result-ranking-control { display:inline-grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;max-width:100%;padding:4px;border:1px solid #496573;border-radius:9px;background:#13232c; }
 .result-ranking-button { min-width:0;min-height:38px;padding:5px 11px;border:1px solid transparent;border-radius:5px;background:transparent;color:#d6e9ef;font-size:.85rem;white-space:nowrap; }
 .result-ranking-button[aria-pressed=true] { background:#a1ebc8;border-color:#a1ebc8;color:#13251e;box-shadow:0 1px 4px #0c1d2266; }
-@media(max-width:450px) { .result-ranking-control { width:100%; } .result-ranking-button { min-height:42px;padding-inline:5px; } }
+@media(max-width:450px) { .result-ranking-control { width:auto; } .result-ranking-button { min-height:42px;padding-inline:5px; } }
 
 /* Main hero portrait dropdown; the ally selector uses the same cards. */
 .carry-trigger{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:7px;width:100%;min-height:38px;text-align:left;background:#121c23;color:#eef5f6;border:1px solid #50636e;padding:2px 8px 2px 3px;font-size:.88rem}
@@ -383,15 +384,17 @@ input[type=number]{width:100%;padding:9px;border:1px solid #50636e;border-radius
 .carry-choice-kind{font-size:.66rem;color:#becfd7}
 @media(max-width:430px){#carry-choice-grid{grid-template-columns:repeat(auto-fill,minmax(68px,1fr))}#carry-close{min-height:38px;min-width:38px}}
 
-/* Named local GOOD/JSON inventories. Keep controls compact on narrow windows. */
-.inventory-controls{display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap;margin-top:12px}
-.inventory-controls>label{flex:1 1 220px;min-width:0;max-width:420px}
-.inventory-controls select{min-width:0;text-overflow:ellipsis}
-.inventory-controls>button{flex:0 0 auto}
-.inventory-controls>.note{flex-basis:100%;margin:0;color:#afbec8}
+/* A single compact inventory toolbar; only exceptional storage warnings are visible. */
+.upload{gap:6px;align-items:center}
+.inventory-controls{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:0 1 auto;min-width:0}
+.inventory-controls select{width:clamp(110px,24vw,210px);min-width:0;height:36px;text-overflow:ellipsis}
+.inventory-controls .inventory-icon{width:36px;height:36px;min-width:36px;padding:0;font-size:1.2rem;line-height:1;display:inline-flex;align-items:center;justify-content:center;flex:0 0 36px}
+.inventory-controls .inventory-remove{font-size:1.4rem}
+.inventory-controls>.note{flex-basis:100%;margin:0;color:#afbec8;font-size:.8rem}
+.inventory-controls>.note[hidden],.inventory-controls[hidden]{display:none!important}
 .upload .button.disabled{opacity:.55;cursor:not-allowed;pointer-events:none;filter:none}
-@media(max-width:520px){.inventory-controls>label{flex-basis:100%;max-width:none}}
-.inventory-controls[hidden]{display:none!important}
+.upload strong{margin-left:auto}
+@media(max-width:520px){.upload strong{margin-left:0;flex-basis:100%}.inventory-controls select{width:clamp(100px,40vw,210px)}}
 
 .cross-compare-queue-actions{margin-top:8px}
 .cross-compare-slots{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
@@ -411,3 +414,10 @@ input[type=number]{width:100%;padding:9px;border:1px solid #50636e;border-radius
 #cross-compare-progress:not(:empty){margin:8px 0 0;color:#c6d9da}
 #cross-team-compare[hidden],#cross-compare-queue-controls[hidden]{display:none!important}
 @media(max-width:650px){.cross-compare-slots{grid-template-columns:1fr}}
+
+/* One-click language switch: preserve the hero header and compact inventory row. */
+.hero{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.hero h1{min-width:0}
+.language-toggle{flex:0 0 auto;min-width:46px;min-height:38px;padding:5px 9px;font-size:.88rem;letter-spacing:.035em;font-weight:750;background:#20383e;border-color:#709a91;color:#c2f2dd}
+.language-toggle:hover{border-color:#a0e7c6}
+@media(max-width:420px){.hero{gap:8px}.language-toggle{min-width:42px;min-height:36px;padding-inline:7px}}

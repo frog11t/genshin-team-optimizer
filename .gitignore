@@ -1,5 +1,6 @@
 # Local runtime, account data, and user-supplied art never belong in the repository
 runtime/
+optimizer-history/
 dist/
 node_modules/
 *.exe

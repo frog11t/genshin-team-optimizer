@@ -17,11 +17,11 @@ If the browser does not open, visit http://127.0.0.1:8791/team-optimizer/. To st
 2. Switch to profile B, choose its settings and click **Add calculation B** (Добавить расчёт B).
 3. Click **Calculate both in order** (Рассчитать оба по очереди). The optimizer executes the two independent requests consecutively, not simultaneously. Alternatively, use the A/B buttons on already measured results. The comparison shows both teams, average/peak DPS and the difference only when measurement conditions match.
 
-The local inventory files are not changed; saved profiles stay in this browser. Optimization history and comparison are bounded to the current session.
+The local inventory files are not changed; saved profiles stay in this browser. Completed optimization history is saved in the local `optimizer-history/` folder; repeating the same inventory and settings updates the existing entry. Comparison selections are session-only.
 
 ## About
 - Average and peak team DPS, rotations, equipment recommendations and detailed combat analytics.
 - Experimental simulator, not a live gameplay measurement. The search is limited to available generated and validated rotations.
-- Multiple named inventories are saved locally in the browser. You can switch, rename or remove them without reimporting. Current-session optimization history stays separate by inventory.
+- Multiple named inventories are saved locally in the browser. You can switch, rename or remove them without reimporting. Optimization history stays separate by inventory and engine revision. Windows starts new simulations with at least 2 GiB of available RAM.
 - The portable package contains the engine, Node.js, applicable notices and corresponding engine source. For building from source, see [BUILDING.md](BUILDING.md).
 - Unofficial; not an official product of or endorsed by HoYoverse, Genshin Optimizer or KQM. [Third-party notices](THIRD_PARTY_NOTICES.md) and [artwork notice](ARTWORK-NOTICE.md): game illustrations are separately owned and public redistribution permission is unconfirmed.

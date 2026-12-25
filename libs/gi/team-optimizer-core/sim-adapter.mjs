@@ -32,8 +32,10 @@ import {MAX_SUBSTAT_ROLL} from './rv-prior.mjs'
 import {ENGINE_BASE_REVISION, ENGINE_ACTORS, ENGINE_CHARACTER_WEAPONS as CTYPE, ENGINE_TRAVELERS, supportedEngineRoster, resolveEngineActors} from './engine-catalog.mjs'
 
 const exec = promisify(execFile)
-export const MEMORY_PRESSURE='Поиск остановлен, чтобы оставить Windows запас памяти. Для запуска нужно не меньше 4 ГБ свободно. Закрой тяжёлые приложения и запусти поиск снова.'
-export const hasMemoryReserve=(platform=process.platform,bytes=Math.min(freemem(),process.availableMemory?.()??Infinity),floorGiB=4)=>
+export const MEMORY_PRESSURE='Поиск остановлен, чтобы оставить Windows запас памяти. Для запуска нужно не меньше 2 ГБ свободно. Закрой тяжёлые приложения и запусти поиск снова.'
+export const START_MEMORY_RESERVE_GIB=2
+export const RUNNING_MEMORY_RESERVE_GIB=1.5
+export const hasMemoryReserve=(platform=process.platform,bytes=Math.min(freemem(),process.availableMemory?.()??Infinity),floorGiB=START_MEMORY_RESERVE_GIB)=>
   platform!=='win32'||bytes>=floorGiB*1024**3
 const memoryBlocked=()=>({supported:false,resourceBlocked:true,reason:MEMORY_PRESSURE})
 
@@ -398,7 +400,7 @@ export async function simulateTeam({executable,timeoutMs=30000,audit=false,seed,
     if(!hasMemoryReserve())return memoryBlocked()
     if(process.platform==='win32'){
       pressure=new AbortController()
-      monitor=setInterval(()=>{if(!hasMemoryReserve(process.platform,undefined,3))pressure.abort()},160)
+      monitor=setInterval(()=>{if(!hasMemoryReserve(process.platform,undefined,RUNNING_MEMORY_RESERVE_GIB))pressure.abort()},160)
       monitor.unref?.()
     }
     const runSignal=signal&&pressure?AbortSignal.any([signal,pressure.signal]):signal??pressure?.signal
@@ -424,11 +426,17 @@ export async function simulateTeam({executable,timeoutMs=30000,audit=false,seed,
     if(s?.iterations!==cfg.iterations||!Number.isFinite(s.dps?.mean)||!Number.isFinite(s.duration?.mean)||!Number.isFinite(s.total_damage?.mean)||s.dps.mean<=0||s.duration.mean<=0||s.duration.max>=cfg.roundLimit-0.2)fail('Симулятор не подтвердил полное окно ротации.')
     const details=data.character_details
     if(!Array.isArray(details)||details.length!==4)fail('Симулятор не вернул сводку всех четырёх персонажей.')
-    const names={},memberDps={},burstCasts={},energy={}
+    const names={},memberDps={},burstCasts={},burstCastsObserved={},energy={}
     for(let i=0;i<details.length;i++){
       const n=cfg.members[i]; if(details[i].name!==cfg.engineNames[i])fail('Симулятор вернул другой состав или порядок.')
       names[i]=n
-      burstCasts[n]=s.character_actions?.[i]?.sources?.burst?.mean??0
+      const actions=s.character_actions?.[i]?.sources
+      // The native actions aggregator emits only action types observed across
+      // all trials. An actor with measured actions and no burst has known zero;
+      // a missing/empty telemetry record is unknown, not evidence of inactivity.
+      burstCastsObserved[n]=!!actions&&Object.values(actions).some(x=>Number.isFinite(x?.mean))&&
+        (!Object.hasOwn(actions,'burst')||Number.isFinite(actions.burst?.mean))
+      burstCasts[n]=actions?.burst?.mean??0
       const energySources=s.total_source_energy?.[i]?.sources
       energy[n]={received:energySources?Object.values(energySources).reduce((v,a)=>v+(a.mean||0),0):null,burstCasts:burstCasts[n],insufficientEnergy:s.failed_actions?.[i]?.insufficient_energy?.mean??null}
       const favoniusOfferedEnergy=summarizeFavoniusOfferedEnergy(energySources,cfg.favoniusOwners)
@@ -465,7 +473,7 @@ export async function simulateTeam({executable,timeoutMs=30000,audit=false,seed,
         catch { /* Do not invalidate a verified score for display-only detail. */ }
       }
     }
-    return {supported:true,method:'gcsim',...(cfg.travelerTraining?{travelerTraining:cfg.travelerTraining}:{}),seed:seed??null,...(fixedTrace?{controlSampleSeed:controlSeed,controlSampleScope:'ensemble-first-trial'}:{}),sampleRoundSeconds,sampleBurstVariants,sampleRoundActions,...(detail?{detail}:{}),...(roundProof?{roundProof}:{}),targetLevel:cfg.targetLevel,targetResistance:cfg.targetResistance,tailWaitPolicy:cfg.tailWaitPolicy,profileId:cfg.profileId,rounds:cfg.rounds,iterations:cfg.iterations,dps:s.dps.mean,cumulativePeak:meanCumulativePeak(s.damage_buckets,s.duration.min),deviation:s.dps.sd,standardError:s.dps.sd/Math.sqrt(s.iterations),duration:s.duration.mean,damage:s.total_damage.mean,memberDps,burstCasts,energy,modelWarnings:Object.keys(s.warnings??{}).filter(k=>s.warnings[k]),version:data.sim_version||null}
+    return {supported:true,method:'gcsim',...(cfg.travelerTraining?{travelerTraining:cfg.travelerTraining}:{}),seed:seed??null,...(fixedTrace?{controlSampleSeed:controlSeed,controlSampleScope:'ensemble-first-trial'}:{}),sampleRoundSeconds,sampleBurstVariants,sampleRoundActions,...(detail?{detail}:{}),...(roundProof?{roundProof}:{}),targetLevel:cfg.targetLevel,targetResistance:cfg.targetResistance,tailWaitPolicy:cfg.tailWaitPolicy,profileId:cfg.profileId,rounds:cfg.rounds,iterations:cfg.iterations,dps:s.dps.mean,cumulativePeak:meanCumulativePeak(s.damage_buckets,s.duration.min),deviation:s.dps.sd,standardError:s.dps.sd/Math.sqrt(s.iterations),duration:s.duration.mean,damage:s.total_damage.mean,memberDps,burstCasts,burstCastsObserved,energy,modelWarnings:Object.keys(s.warnings??{}).filter(k=>s.warnings[k]),version:data.sim_version||null}
   }catch(e){
     if(pressure?.signal.aborted)return memoryBlocked()
     const why=e.killed?'Истекло время расчёта.':e.code==='ENOENT'?'Не найден совместимый локальный движок.':(e.stderr||e.stdout||e.message||'Ошибка движка').replaceAll(dir??'\0','<tmp>').slice(-480)

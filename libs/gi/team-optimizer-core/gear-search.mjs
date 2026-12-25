@@ -168,8 +168,12 @@ function armorOptions(c,r,prepared,o,ban,fullRanking=false){
  if(mixed&&(forced.length!==2||forced[0]===forced[1]||!forced.every(validKey)))return []
  // Navia cannot spend Nightsoul points herself. Remove only the automatic
  // 4pc bonus/hint, not these owned pieces or any explicit 2pc/4pc constraint.
- const credit4=k=>(k!==deep||o.deepwoodUseful)&&(k!=='ObsidianCodex'||c!=='Navia')
- const sets=mixed?forced:forced?[forced]:uniques(r.sets.filter(k=>typeof k==='string'&&k&&(c!=='Navia'||k!=='ObsidianCodex')))
+  // An activation-aware optional challenger can remove the automatic 4pc
+  // hint for a measured inactive effect. All owned pieces remain legal,
+  // including their raw stats and 2pc bonus; explicit set locks still win.
+  const uncredited=lookup(o.uncreditedSetsByCharacter,c)??[]
+  const credit4=k=>(k!==deep||o.deepwoodUseful)&&(k!=='ObsidianCodex'||c!=='Navia')&&!uncredited.includes(k)
+  const sets=mixed?forced:forced?[forced]:uniques(r.sets.filter(k=>typeof k==='string'&&k&&(c!=='Navia'||k!=='ObsidianCodex')&&!uncredited.includes(k)))
  const wanted=new Set(sets),groupsBySet=SLOTS.map(()=>new Map())
  const offer=(p,v)=>{
   if(p.length===slotWidth&&v.score<=p.at(-1).score)return

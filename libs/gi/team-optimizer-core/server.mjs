@@ -26,8 +26,13 @@ import {readEquipped,withEquippedCarry,gearKey,changedPieces,checkAssignment,EQU
 import {calibrateRvWeights,RV_PROBE_CARRIES,RV_SUBSTATS} from './rv-prior.mjs'
 import {validateRotationBody} from './custom-rotation.mjs'
 import {createSearchJobs} from './search-jobs.mjs'
-import {composed,reserveRotationCoverage} from './rotation-selection.mjs'
+import {createProjectHistoryStore,HISTORY_MAX_BYTES} from './history-store.mjs'
+import {composed,reserveRotationCoverage,allDraftRecovery,missingAllDraftRecovery} from './rotation-selection.mjs'
+import {carryDiversityPlans,proposeCarryDiversity,CARRY_DIVERSITY_MIN,CARRY_DIVERSITY_FOCUS} from './carry-diversity.mjs'
+import {planFinalRotationSweep,finalConfirmQueues,sweepEvidence,finalRotationIdentity} from './final-rotation-sweep.mjs'
 import {proposeSupportWeaponNeighbors,proposeMonaSupportBooks} from './support-weapon-neighbors.mjs'
+import {inactiveBurstEffects,proposeInactiveBurstNeighbors} from './support-action-neighbors.mjs'
+import {proposeNeferYelanFavEr} from './nefer-yelan-fav-er-recovery.mjs'
 import {monaGiftEligible,proposeMonaGift,proposeSameSetSupportErSands} from './support-set-neighbors.mjs'
 import {proposeNeferSupportLayouts} from './nefer-support-layouts.mjs'
 import {proposeIttoSoloGeoEnergy,proposeIttoErSands,proposeIttoDoubleHydroErSands,ittoDoubleHydroEnergyProfile,ittoDoubleHydroEnergySource} from './itto-authored-rotations.mjs'
@@ -447,7 +452,7 @@ export async function runSearch(raw, deps={}) {
   }
   const supportErComparisons=new Set()
   for(const {team,builds,options,supportErComparison,favoniusBaseKey} of perTeam){
-    const requests=[]
+    const requests=[],recoveryRequests=[]
     let candidateCount=0
     for(const [i,build] of builds.entries()){
       const row={...team,assignments:build.assignments,heuristicScore:build.score,gearSource:build.gearSource}
@@ -476,7 +481,12 @@ export async function runSearch(raw, deps={}) {
       const explicit=[...enPair,...ittoPair,...(layoutRotation?[layoutRotation]:[]),...mixed]
       const selected=(typed?[typed,...explicit]:explicit).filter(p=>p&&!unique.has(profileKey(p))&&unique.add(profileKey(p)))
       candidateCount+=selected.length
-      if(executable) selected.forEach((p,j)=>requests.push({row,p,i,j}))
+      if(executable){
+        selected.forEach((p,j)=>requests.push({row,p,i,j}))
+        // A source-backed ER recovery profile must compete on every
+        // already-proposed physical loadout, not only the leading gear.
+        for(const p of profiles.filter(allDraftRecovery))recoveryRequests.push({row,p,i,j:selected.length})
+      }
     }
     if(candidateCount)runnableWithGear.add(rosterKey(team))
     else noProfile.push(team)
@@ -541,6 +551,9 @@ export async function runSearch(raw, deps={}) {
     const localBudget=Math.max(perRosterScreen+comparisonRows.length+(mixRows.length?Math.min(8,mixRows.length):0)+(pair?.add??0),mandatory.size)
     const ordinary=[...mandatory,...requests.filter(x=>!mandatory.has(x))].slice(0,localBudget)
     screen.push(...ordinary)
+    const recovery=missingAllDraftRecovery(recoveryRequests,ordinary,x=>favoniusSignature(x.row,x.p))
+    screen.push(...recovery)
+    proposedTrials+=recovery.length
     if(preserveER){
       const key=favoniusSignature(preserveER.row,preserveER.p)
       const already=ordinary.some(x=>favoniusSignature(x.row,x.p)===key)
@@ -618,6 +631,31 @@ export async function runSearch(raw, deps={}) {
        rvGear:b.rvPrior&&fixedSeed?2*Math.min(16,perTeam.length):0,
        confirm:expectedConfirm,comparison:b.compareEquipped?Math.min(b.limit??8,perTeam.length):0}
   const prelim=await track('screen',screen,fan,x=>simCall(x,24),plan)
+  // If this exact source-backed C6 Diona roster failed all ordinary screens,
+  // preserve that failure and try the real owned Fav + ER-sands crossing.
+  // One additive call, no changed rotation or relaxed mandatory Q.
+  let neferYelanFavErScreened=0
+  if(executable&&!b.customRotation&&b.carry==='Nefer'){
+    const recoveryPlan=perTeam.find(x=>sameRoster(x.team.members,['Nefer','Lauma','Yelan','Diona']))
+    if(recoveryPlan){
+      const k=rosterKey(recoveryPlan.team)
+      const rescue=proposeNeferYelanFavEr(gearInventory,prelim.filter(x=>rosterKey(x)===k),{options:recoveryPlan.options})
+      if(rescue&&usesTravelerSignature(rescue.row.assignments)){
+        const gear=gearKey(rescue.row.assignments,rescue.row.members),profile=profileKey(rescue.p)
+        const sameGear=screen.filter(x=>rosterKey(x.row)===k&&gearKey(x.row.assignments,x.row.members)===gear)
+        if(!sameGear.some(x=>profileKey(x.p)===profile)){
+          if(!sameGear.length&&!recoveryPlan.builds.some(x=>gearKey(x.assignments,recoveryPlan.team.members)===gear))++gearCount
+          ++proposedTrials
+          screen.push(rescue)
+          progress('screen',screen.length-1,screen.length)
+          const measuredRescue=await simCall(rescue,24)
+          prelim.push(measuredRescue)
+          neferYelanFavErScreened++
+          progress('screen',screen.length,screen.length)
+        }
+      }
+    }
+  }
   const requiredBurstMissing=new Set(prelim.filter(x=>x.simulation?.reasonCode==='required-burst-missing').map(rosterKey))
   const baseGood=prelim.filter(x=>score(x)>=0).sort(sortRows)
   const otherGood=prelim.filter(x=>otherScore(x)>=0).sort(alternateOrder)
@@ -715,7 +753,50 @@ export async function runSearch(raw, deps={}) {
     }
   }
   const supportMeasured=supportPool.length?await track('supportCheck',supportPool,fan,x=>simCall(x,24),{supportCheck:supportPool.length}):[]
-  const measuredBeforeWeapons=[...prelim,...rvMeasured,...supportMeasured]
+  // A Q-only support effect is not rewarded blindly. Preserve the measured
+  // anchor and test a bounded legal same-rotation alternative if native action
+  // telemetry proves that effect cannot trigger. No heuristic rank is a result.
+  const inactivePool=[],inactivePairs=new Map(),inactiveSources=[...prelim,...rvMeasured,...supportMeasured]
+  const inactiveId=row=>rosterKey(row)+'@'+gearKey(row.assignments,row.members)+'@'+profileKey(row.rotation)
+  if(executable&&fixedSeed){
+    const leadersByMetric=metric=>{
+      const map=new Map()
+      for(const r of inactiveSources.filter(r=>metric(r)>=0).sort((a,b)=>metric(b)-metric(a)||b.heuristicScore-a.heuristicScore)){
+        const k=rosterKey(r);if(!map.has(k))map.set(k,r)
+      }
+      return map
+    }
+    const first=leadersByMetric(score),second=leadersByMetric(otherScore),known=new Set(inactiveSources.map(inactiveId))
+    const plans=perTeam.filter(x=>[first.get(rosterKey(x.team)),second.get(rosterKey(x.team))].some(r=>r&&inactiveBurstEffects(r).length))
+    let done=0;progress('inactiveGear',0,plans.length,{inactiveGear:plans.length})
+    for(const entry of plans){
+      await new Promise(resolve=>setImmediate(resolve));deps.signal?.throwIfAborted()
+      const k=rosterKey(entry.team),anchors=[...new Set([first.get(k),second.get(k)].filter(Boolean))]
+      let count=0
+      for(const anchor of anchors){
+        if(count>=2)break
+        const variants=proposeInactiveBurstNeighbors(gearInventory,anchor,searchGearPrepared,{options:entry.options,
+          roleProfiles:gear.gearProfiles,weaponTypes:{...b.weaponTypes,...sim.knownWeaponTypes},characterWeaponTypes:sim.knownCharacterWeaponTypes,limit:2-count})
+        for(const v of variants){
+          if(!usesTravelerSignature(v.assignments)||checkAssignment(v.assignments,anchor.members).length)continue
+          const row={...anchor,assignments:v.assignments,gearSource:v.gearSource}
+          const id=inactiveId(row);if(known.has(id))continue
+          known.add(id);inactivePairs.set(id,{anchor,first:first.get(k),second:second.get(k)});inactivePool.push({row,p:anchor.rotation});count++
+        }
+      }
+      progress('inactiveGear',++done,plans.length)
+    }
+  }
+  const inactiveMeasured=inactivePool.length?await track('inactiveCheck',inactivePool,fan,x=>simCall(x,24),{inactiveCheck:inactivePool.length}):[]
+  const inactiveFinals=[]
+  for(const row of inactiveMeasured){
+    if(roleMean(row)<0||row.simulation.iterations!==24||row.simulation.seed!==fixedSeed)continue
+    const pair=inactivePairs.get(inactiveId(row));if(!pair)continue
+    const near=(metric,leader)=>metric(row)>=0&&metric(leader)>=0&&metric(row)>=metric(leader)*.98
+    if(near(score,pair.first)||near(otherScore,pair.second))inactiveFinals.push(row,pair.anchor)
+  }
+  // Preserve the original capped weapon/gift exploration anchors.
+  const measuredBeforeWeapons=inactiveSources
   const weaponPool=[], weaponAnchors=[], reusedWeaponRows=[], talesCompared=new Set()
   const weaponAssignmentKey=row=>rosterKey(row)+'@'+gearKey(row.assignments,row.members)
   if(executable){
@@ -869,7 +950,7 @@ export async function runSearch(raw, deps={}) {
   }
   const giftMeasured=giftPool.length?await track('supportGiftCheck',giftPool,fan,x=>simCall(x,24),{supportGiftCheck:giftPool.length}):[]
   const giftAlternatives=[...giftMeasured,...reusedGift]
-  const measured=[...measuredBeforeGift,...giftMeasured]
+  const measured=[...measuredBeforeGift,...giftMeasured,...inactiveMeasured]
   const good=baseGood
   const rvGood=rvMeasured.filter(x=>score(x)>=0).sort(sortRows)
   const supportGood=supportMeasured.filter(x=>score(x)>=0).sort(sortRows)
@@ -979,9 +1060,48 @@ export async function runSearch(raw, deps={}) {
     return prelim.filter(r=>rosterKey(r)===key&&score(r)>=0&&
       [citlaliMeltStrictId,citlaliMeltCatchId].includes(r.rotation?.id)).sort(sortConfirmedCandidates).slice(0,2)
   })
+  // Dedicated, bounded carry-artifact exploration. Run AFTER the ordinary
+  // screen and support/weapon selection, so none of their anchors, rotations,
+  // or confirmation slots are displaced. One proposal per undercovered roster,
+  // plus one per focused roster for both scoring objectives (at most two).
+  const carryPool=[], carryPairs=new Map(), carryPlans=executable&&fixedSeed
+    ?carryDiversityPlans(measured,b.carry,{primary:score,secondary:otherScore,rosterKey}):[]
+  if(carryPlans.length){
+    const plansByRoster=new Map(perTeam.map(x=>[rosterKey(x.team),x]))
+    progress('carryGear',0,carryPlans.length,{carryGear:carryPlans.length})
+    let done=0
+    for(const plan of carryPlans){
+      await new Promise(resolve=>setImmediate(resolve));deps.signal?.throwIfAborted()
+      const prior=plansByRoster.get(plan.key)
+      if(prior)for(const anchor of plan.anchors){
+        const proposed=proposeCarryDiversity(gearInventory,anchor,b.carry,searchGearPrepared,{options:prior.options,seen:plan.attempted})
+        if(!proposed||!usesTravelerSignature(proposed.assignments))continue
+        const row={...prior.team,assignments:proposed.assignments,heuristicScore:proposed.score,gearSource:proposed.gearSource,rotation:anchor.rotation}
+        const key=signature(row)
+        if(carryPairs.has(key))continue
+        plan.attempted.add(gearKey(row.assignments,[b.carry]))
+        carryPairs.set(key,{anchor,primary:plan.primary,secondary:plan.secondary})
+        carryPool.push({row,p:anchor.rotation})
+      }
+      progress('carryGear',++done,carryPlans.length)
+    }
+  }
+  const carryMeasured=carryPool.length?await track('carryCheck',carryPool,fan,x=>simCall(x,24),{carryCheck:carryPool.length}):[]
+  const carryFinals=[]
+  for(const row of carryMeasured){
+    if(roleMean(row)<0||row.simulation.iterations!==24||row.simulation.seed!==fixedSeed)continue
+    const pair=carryPairs.get(signature(row))
+    // Confirm only candidates comparable to a roster's existing leader for
+    // either metric, allowing a small screen-sampling margin. Also confirm
+    // their exact reference; 24-run data never replaces a strict 96-run row.
+    const within=(metric,leader)=>metric(row)>=0&&metric(leader)>=0&&metric(row)>=metric(leader)*.98
+    if(pair&&(within(score,pair.primary)||within(otherScore,pair.secondary)))carryFinals.push(row,pair.anchor)
+    const rows=screenedByRoster.get(rosterKey(row))
+    if(rows)rows.push(row)
+  }
   const finalKeys=new Set()
   const supportErFulls=prelim.filter(r=>supportErComparisons.size&&meanScore(r)>=0&&supportErComparisons.has(signature(r)))
-  const originalConfirmation=[...finalists,...citlaliFulls,...supportErFulls,...rvFinalists,...supportFinal,...otherFinal,...weaponAnchors,...weaponFinal,...bookRefs,...bookFinal.filter(row=>roleMean(row)>=0),...giftRefs,...giftFinal,...layoutFinals,...flinsFinals,...deepwoodTieFinals]
+  const originalConfirmation=[...finalists,...citlaliFulls,...supportErFulls,...rvFinalists,...supportFinal,...otherFinal,...weaponAnchors,...weaponFinal,...bookRefs,...bookFinal.filter(row=>roleMean(row)>=0),...giftRefs,...giftFinal,...layoutFinals,...flinsFinals,...deepwoodTieFinals,...carryFinals,...inactiveFinals]
   const pairedFavControls=originalConfirmation.map(row=>favoniusControls.get(signature(row))).filter(Boolean)
   const confirmationList=[...originalConfirmation,...pairedFavControls].filter(row=>{
     if(!usesTravelerSignature(row.assignments))return false
@@ -1043,6 +1163,110 @@ export async function runSearch(raw, deps={}) {
       finalKeys.add(signature(optional));confirmed.push(...await track('confirmRetry',[optional],fan,full,{confirm:1}))
     }
   }
+  // Re-evaluate every distinct available action sequence on the exact
+  // verified mean/peak gear winners of each roster. Existing strict rows stay
+  // in the pool; only missing 24-run screens are launched. A successful
+  // screen never enters the ranking until its own 96-run native confirmation.
+  const finalRotationSweep={status:'unavailable',rosters:0,loadouts:0,profiles:0,reused96:0,reused24:0,reusedFailed24:0,enumerationErrors:0,
+    screened:0,screenFailed:0,confirmAttempts:0,confirmed:0,confirmFailed:0,resourceBlocked:0,lateLoadouts:0,anchors:[]}
+  const sweepContext={seed:fixedSeed,rounds:b.rounds,targetLevel:b.targetLevel,targetResistance:b.targetResistance}
+  const sweepScreenHistory=[...measured,...carryMeasured]
+  const sweptGear=new Set()
+  async function runFinalSweep(anchors=confirmed,extraAnchors=[]){
+    if(!executable||!fixedSeed||!strictFinalEvidence||typeof sim.availableRotations!=='function')return []
+    const stableCitlali=new Set(anchors.filter(r=>score(r)>=0&&citlaliMeltNeedsQ(b.inventory,r.members)&&
+      Number.isFinite(r.simulation?.burstCasts?.Citlali)&&r.simulation.burstCasts.Citlali>=b.rounds-.001).map(rosterKey))
+    const eligible=r=>!!r&&usesTravelerSignature(r.assignments)&&
+      (r.rotation?.kind==='custom'||!stableCitlali.has(rosterKey(r))||
+       (r.simulation?.burstCasts?.Citlali??0)>=b.rounds-.001)
+    const profilesFor=anchor=>{
+      const profiles=sim.availableRotations(b.inventory,anchor.assignments,anchor.members)
+      const typed=b.customRotation&&sameRoster(b.customRotation.members,anchor.members)
+        ?customProfile(b.customRotation,profiles.find(p=>p.id===b.customRotation.baseId),b.carry):null
+      return typed?[typed,...profiles]:profiles
+    }
+    const plan=planFinalRotationSweep({confirmed:anchors,screened:sweepScreenHistory,profilesFor,mean:roleMean,peak:rolePeak,eligible,context:sweepContext,additionalAnchors:extraAnchors,excludeGear:sweptGear})
+    const fresh=plan.groups
+    if(!fresh.length){if(finalRotationSweep.status==='unavailable')finalRotationSweep.status='no-verified-loadouts';return []}
+    const requests=plan.requests
+    // Initial pass: all stats from the helper. Late gear (if any) is measured
+    // independently and counted once; rows already swept are never repeated.
+    for(const g of fresh)sweptGear.add(g.gear)
+    finalRotationSweep.loadouts+=fresh.length
+    finalRotationSweep.rosters=new Set([...sweptGear].map(x=>JSON.parse(x)[0].slice().sort().join('|'))).size
+    finalRotationSweep.profiles+=fresh.reduce((n,g)=>n+g.entries.size,0)
+    finalRotationSweep.reused96+=fresh.reduce((n,g)=>n+[...g.entries.values()].filter(e=>e.full).length,0)
+    finalRotationSweep.reused24+=fresh.reduce((n,g)=>n+[...g.entries.values()].filter(e=>!e.full&&sweepEvidence(e.screen,24,sweepContext)).length,0)
+    finalRotationSweep.reusedFailed24+=fresh.reduce((n,g)=>n+[...g.entries.values()].filter(e=>!e.full&&e.screen?.simulation?.supported===false).length,0)
+    finalRotationSweep.enumerationErrors+=plan.stats.enumerationErrors
+    const ledgers=new Map()
+    for(const g of fresh){
+      const ledger={members:g.anchor.members,anchorId:g.anchor.rotation.id,anchorProfileHash:createHash('sha256').update(finalRotationIdentity(g.anchor)).digest('hex'),weaponArtifactIds:g.anchor.members.map(k=>
+        [g.anchor.assignments[k].weaponId,...g.anchor.assignments[k].artifactIds]),
+        ...(g.enumerationError?{enumerationError:true}:{}),profiles:[]}
+      for(const e of g.entries.values()){
+        const coverage=e.full?'reused96':e.screen?(e.screen.simulation?.supported===false?'reusedFailed24':'reused24'):'pending'
+        const item={id:e.p.id,behaviorHash:createHash('sha256').update(e.key).digest('hex'),coverage,
+          ...(e.fullAttempted?{confirmation:e.full?'confirmed':'priorFailed'}:{}),
+          ...(coverage==='reusedFailed24'?{reason:e.screen.simulation?.reasonCode??'screen-rejected'}:{})}
+        ledger.profiles.push(item);ledgers.set(e.key,item)
+      }
+      finalRotationSweep.anchors.push(ledger)
+    }
+    const optional=async(row,p,n)=>{
+      try{return await simCall({row,p},n)}catch(error){
+        deps.signal?.throwIfAborted();if(error?.status!==503)throw error
+        finalRotationSweep.resourceBlocked++
+        return {...row,rotation:p,simulation:{supported:false,reasonCode:'final-rotation-resource-blocked'}}
+      }
+    }
+    const bare=(anchor,p)=>{
+      const {simulation,comparison,alternatives,simplerRotation,specialLabel,displayObjective,offSetUpgrade,...rest}=anchor
+      return {...rest,rotation:p}
+    }
+    if(requests.length){
+      const screens=await track('finalRotationScreen',requests,fan,e=>optional(bare(e.anchor,e.p),e.p,24),{finalRotationScreen:requests.length})
+      for(let i=0;i<screens.length;i++){
+        const row=screens[i];requests[i].screen=row;sweepScreenHistory.push(row)
+        const valid=sweepEvidence(row,24,sweepContext)
+        const item=ledgers.get(requests[i].key)
+        item.coverage=valid?'screened':'screenFailed'
+        if(!valid)item.reason=row.simulation?.reasonCode??'screen-rejected'
+        finalRotationSweep.screened++;if(!valid)finalRotationSweep.screenFailed++
+        if(valid&&screenedByRoster.has(rosterKey(row)))screenedByRoster.get(rosterKey(row)).push(row)
+      }
+    }
+    const tasks=fresh.map(group=>({group,queues:finalConfirmQueues(group,{mean:roleMean,peak:rolePeak,eligible,context:sweepContext})}))
+      .filter(x=>x.queues.some(q=>q.length))
+    const batches=tasks.length?await track('finalRotationConfirm',tasks,fan,async ({queues})=>{
+      // Confirm each loadout's best remaining sample for mean and peak. If
+      // one fails a strict proof, proceed to the next distinct candidate.
+      const finished=new Map(), added=[]
+      for(let i=0;i<queues.length;i++){
+        const metric=i===0?roleMean:rolePeak
+        for(const entry of queues[i]){
+          let row=finished.get(entry.key)
+          if(!row){
+            row=await optional(bare(entry.screen,entry.screen.rotation),entry.screen.rotation,96)
+            finished.set(entry.key,row);finalRotationSweep.confirmAttempts++
+            const item=ledgers.get(entry.key)
+            if(sweepEvidence(row,96,sweepContext)&&eligible(row)&&roleMean(row)>=0){
+              item.confirmation='confirmed';added.push(row);finalRotationSweep.confirmed++
+            }else{
+              item.confirmation='failed';item.confirmationReason=row.simulation?.reasonCode??'confirmation-rejected'
+              finalRotationSweep.confirmFailed++
+            }
+          }
+          if(sweepEvidence(row,96,sweepContext)&&eligible(row)&&metric(row)>=0)break
+          if(row.simulation?.reasonCode==='final-rotation-resource-blocked')break
+        }
+      }
+      return added
+    },{finalRotationConfirm:tasks.length}):[]
+    finalRotationSweep.status=finalRotationSweep.enumerationErrors||finalRotationSweep.resourceBlocked?'partial':'complete'
+    return batches.flat()
+  }
+  confirmed.push(...await runFinalSweep())
   // Count different physical carry loadouts with a numerical simulation,
   // not role-set drafts, total roster count or repeated rotation profiles.
   const measuredCarry=new Map()
@@ -1052,7 +1276,7 @@ export async function runSearch(raw, deps={}) {
     if(!measuredCarry.has(key))measuredCarry.set(key,new Set())
     measuredCarry.get(key).add(gearKey(assignments,[b.carry]))
   }
-  for(const row of [...good,...rvGood,...supportGood,...weaponAlternatives,...giftAlternatives])if(roleMean(row)>=0)countCarry(row)
+  for(const row of [...good,...rvGood,...supportGood,...weaponAlternatives,...giftAlternatives,...carryMeasured,...inactiveMeasured])if(roleMean(row)>=0)countCarry(row)
   const citlaliTwice=r=>Number.isFinite(r.simulation?.burstCasts?.Citlali)&&
     r.simulation.burstCasts.Citlali>=b.rounds-.001
   const citlaliProtected=new Set(confirmed.filter(r=>score(r)>=0&&citlaliMeltNeedsQ(b.inventory,r.members)&&
@@ -1087,6 +1311,7 @@ export async function runSearch(raw, deps={}) {
     }):[]
     return {...winner,...(neferPairs.length?{supportLayoutComparison:neferPairs}:{}),alternatives:rotationAlternatives(winner,rows)}
   })
+  const lateSweepAnchors=[]
   if(b.compareEquipped)await track('comparison',playing.slice(0,b.limit??8),fan,async winner=>{
     const own=wornByRoster.get(rosterKey(winner))
     const carry=withEquippedCarry(winner.assignments,own,b.carry,winner.members)
@@ -1109,6 +1334,7 @@ export async function runSearch(raw, deps={}) {
       reference=carryOnly.assignments
       winner.assignments=reference;winner.simulation=carryOnly.simulation
       winner.gearSource='carry-worn';winner.alternatives=[]
+      lateSweepAnchors.push({...winner})
       challenger=await simulateVariant({available:true,assignments:old.assignments})
       carryOnly={...carryOnly,identicalToSelected:true,changes:[]}
     }else if(carryOnly.identicalToSelected){
@@ -1158,7 +1384,8 @@ export async function runSearch(raw, deps={}) {
   else if(good.length&&!playing.length) warnings.push('Проверка финалистов не завершилась; предварительные числа скрыты.')
   if(!roster.teams.length) warnings.push('Нет подходящего полного состава из доступных персонажей.')
   const results=b.limit===null?playing:[...playing,...noScore.values()].slice(0,b.limit)
-  const signatures=new Set(results.map(signature))
+  const resultSignature=finalRotationIdentity
+  const signatures=new Set(results.map(row=>resultSignature(row)))
   const additions=[]
   // Alternate objective winners are serialized from confirmed rows, not from
   // the already-decorated primary cards. Preserve their exact-gear rotations.
@@ -1171,12 +1398,12 @@ export async function runSearch(raw, deps={}) {
     confirmedByGear.get(key).push(row)
   }
   const addVerified=(row,label,objective)=>{
-    if(!row||signatures.has(signature(row)))return
+    if(!row||signatures.has(resultSignature(row)))return
     const metric=objective==='peak'?rolePeak:roleMean
     const sameLoadout=(confirmedByGear.get(gearRowKey(row))??[]).filter(x=>metric(x)>=0)
       .sort((a,b)=>metric(b)-metric(a)||b.heuristicScore-a.heuristicScore)
     additions.push({...row,specialLabel:label,displayObjective:objective,
-      alternatives:rotationAlternatives(row,sameLoadout)});signatures.add(signature(row))
+      alternatives:rotationAlternatives(row,sameLoadout)});signatures.add(resultSignature(row))
   }
   for(const other of onePerRoster([...confirmed,...playing].filter(x=>otherScore(x)>=0&&citlaliCanRank(x)).sort(alternateOrder))){
     addVerified(findDeepwoodTiePeer(other,confirmed,96)??other,
@@ -1290,12 +1517,50 @@ export async function runSearch(raw, deps={}) {
             const k=rosterKey(row),prior=[...confirmed,...playing,...additions].filter(v=>rosterKey(v)===k&&citlaliCanRank(v))
             const bestFor=metric=>Math.max(-1,...prior.map(metric))
             const avg=roleMean(row)>bestFor(roleMean),peak=rolePeak(row)>bestFor(rolePeak)
-            if(avg||peak)addVerified(row,'Проверенный вариант оружия поддержки',avg&&peak?b.objective:avg?'average':'peak')
+            if(avg||peak){
+              addVerified(row,'Проверенный вариант оружия поддержки',avg&&peak?b.objective:avg?'average':'peak')
+              lateSweepAnchors.push(row)
+            }
           }
         }
       }
     }
   }
+  // Equipment comparison may promote a worn carry and the sparse-gear lane
+  // may discover a better physical loadout after ordinary ranking. Evaluate
+  // every available rotation on those newly promoted exact gears too. Keep
+  // old cards as verified alternatives, never copy stale comparison detail.
+  if(lateSweepAnchors.length&&fixedSeed&&strictFinalEvidence){
+    const before=finalRotationSweep.loadouts
+    const extra=await runFinalSweep([...confirmed,...lateSweepAnchors],lateSweepAnchors)
+    finalRotationSweep.lateLoadouts+=finalRotationSweep.loadouts-before
+    confirmed.push(...extra)
+    const changed=new Set(lateSweepAnchors.map(rosterKey))
+    for(const row of [...lateSweepAnchors,...extra]){
+      if(score(row)>=0&&citlaliMeltNeedsQ(b.inventory,row.members)&&citlaliTwice(row))citlaliProtected.add(rosterKey(row))
+      if(roleMean(row)<0||!citlaliCanRank(row))continue
+      const key=gearRowKey(row)
+      if(!confirmedByGear.has(key))confirmedByGear.set(key,[])
+      confirmedByGear.get(key).push(row)
+    }
+    for(const key of changed){
+      const ranked=[...confirmed,...playing,...additions].filter(r=>rosterKey(r)===key&&citlaliCanRank(r))
+      const leader=ranked.filter(r=>score(r)>=0).sort(sortRows)[0]
+      const at=results.findIndex(r=>rosterKey(r)===key)
+      if(leader&&at>=0&&resultSignature(leader)!==resultSignature(results[at])){
+        const old=results[at]
+        results[at]={...leader,alternatives:rotationAlternatives(leader,ranked)}
+        const ai=additions.findIndex(r=>resultSignature(r)===resultSignature(leader))
+        if(ai>=0)additions.splice(ai,1)
+        if(!additions.some(r=>resultSignature(r)===resultSignature(old)))additions.push({...old,specialLabel:'Проверенный вариант ротации',displayObjective:b.objective})
+        signatures.add(resultSignature(old));signatures.add(resultSignature(leader))
+      }
+      const other=ranked.filter(r=>otherScore(r)>=0).sort(alternateOrder)[0]
+      addVerified(other,otherMetric==='average'?'Лидер по среднему DPS':'Лидер по пиковому DPS',otherMetric)
+    }
+    results.sort(sortRows)
+  }
+  if(finalRotationSweep.status==='partial')warnings.push('Заключительная проверка ротаций выполнена не полностью: сохранены подтверждённые результаты, часть проверок недоступна.')
   // Post-ranking reminder only: use full raw GOOD, including items excluded
   // from this search by the normal artifact-level floor.
   const upgradeRows=[...results,...additions].filter(row=>row.simulation?.iterations===96&&
@@ -1338,9 +1603,17 @@ export async function runSearch(raw, deps={}) {
     ],
     meta:{rounds:b.rounds,objective:b.objective,artifactLevelFilter:b.artifactLevelFilter,
       ...(ENGINE_TRAVELERS.includes(b.carry)?{travelerTraining:{constellation:6,baseTalents:[9,9,9],unlockedElements:7,
-        storyRewards:['sumeru','skirk','true-moon'],signatureWeapon:travelerSignature?{key:travelerSignature[1].key,refinement:5,level:travelerSignature[1].level}:null}}:{}),searchContext:{mode:b.mode,locked:b.locked,excluded:b.excluded},deep:true,allEligibleTeams:true,finalistRuns:confirmed.length+sparseConfirmed,customIncluded:!!b.customRotation,customSimulated:confirmed.filter(x=>x.rotation.kind==='custom'&&score(x)>=0).length,targetMaxTeams:null,teamCandidates:roster.teams.length,teamsChecked:roster.teams.length,
-      gearCandidates:gearCount+rvPool.length+supportPool.length+weaponPool.length+giftPool.length+sparseScreened,
-      screened:screen.length+rvMeasured.length+supportMeasured.length+weaponMeasured.length+giftMeasured.length+sparseScreened,rvCalibration,
+        storyRewards:['sumeru','skirk','true-moon'],signatureWeapon:travelerSignature?{key:travelerSignature[1].key,refinement:5,level:travelerSignature[1].level}:null}}:{}),searchContext:{mode:b.mode,locked:b.locked,excluded:b.excluded},deep:true,allEligibleTeams:true,finalistRuns:confirmed.length+sparseConfirmed+finalRotationSweep.confirmFailed,customIncluded:!!b.customRotation,customSimulated:confirmed.filter(x=>x.rotation.kind==='custom'&&score(x)>=0).length,targetMaxTeams:null,teamCandidates:roster.teams.length,teamsChecked:roster.teams.length,
+      gearCandidates:gearCount+rvPool.length+supportPool.length+weaponPool.length+giftPool.length+carryPool.length+inactivePool.length+sparseScreened,
+      screened:screen.length+rvMeasured.length+supportMeasured.length+weaponMeasured.length+giftMeasured.length+carryMeasured.length+inactiveMeasured.length+sparseScreened+finalRotationSweep.screened,rvCalibration,
+      finalRotationSweep,
+      carryDiversityRosters:new Set(carryPool.map(x=>rosterKey(x.row))).size,carryDiversityProposed:carryPool.length,
+      carryDiversityScreened:carryMeasured.length,carryDiversityConfirmed:confirmed.filter(x=>x.gearSource==='carry-diversity'&&roleMean(x)>=0).length,
+      carryDiversityMinimum:CARRY_DIVERSITY_MIN,carryDiversityFocus:CARRY_DIVERSITY_FOCUS,
+      neferYelanFavErScreened,
+      neferYelanFavErSuccessful:prelim.filter(x=>x.gearSource==='nefer-yelan-fav-er-recovery'&&roleMean(x)>=0).length,
+      neferYelanFavErConfirmed:confirmed.filter(x=>x.gearSource==='nefer-yelan-fav-er-recovery'&&roleMean(x)>=0).length,
+      inactiveEffectScreened:inactiveMeasured.length,inactiveEffectConfirmed:confirmed.filter(x=>['inactive-burst-set-neighbor','inactive-burst-weapon-neighbor'].includes(x.gearSource)&&roleMean(x)>=0).length,
       supportSetTested:[...supportMeasured,...giftMeasured].filter(x=>score(x)>=0).length,
       supportGiftScreened:giftMeasured.length,supportGiftConfirmed:confirmed.filter(x=>x.gearSource==='support-gift-neighbor'&&meanScore(x)>=0).length,
       supportWeaponScreened:weaponMeasured.length+sparseScreened,supportWeaponConfirmed:confirmed.filter(x=>['support-weapon-neighbor','mona-support-book-neighbor'].includes(x.gearSource)&&meanScore(x)>=0).length+sparseQualified,
@@ -1354,7 +1627,7 @@ export async function runSearch(raw, deps={}) {
       rostersConfirmed:playing.length,rostersConfirmedAttempted:new Set(confirmed.map(rosterKey)).size,
       teamsWithoutRunnableRotation:noProfile.length,teamsWithoutLegalGear:noGear.length,
       rostersWithoutResult:roster.teams.length-playing.length,rostersWithoutDps:roster.teams.length-playing.length,rostersSkippedBudget:0,
-      perRosterScreen,proposedTrials,note:'Лучшие из проверенных вариантов. Все совместимые составы просмотрены; не все перестановки экипировки.'}
+      perRosterScreen,proposedTrials:proposedTrials+finalRotationSweep.screened,note:'Лучшие из проверенных вариантов. Все совместимые составы просмотрены; не все перестановки экипировки.'}
 
   }
 }
@@ -1385,6 +1658,8 @@ export async function scoreHistoryRevision(executable){
 export function makeServer(options={}) {
   const staticRoot=resolve(options.staticRoot??root)
   const frontend=options.frontend ? resolve(options.frontend) : null
+  const historyDir=resolve(staticRoot,'optimizer-history')
+  const projectHistory=createProjectHistoryStore(staticRoot)
   const executable=options.executable && existsSync(options.executable)?resolve(options.executable):undefined
   const requestsMax=process.platform==='win32'?1:integer(options.requestsMax,1,1,5)
   let active=0
@@ -1419,7 +1694,7 @@ export function makeServer(options={}) {
         const modules=options.modules??await loadModules()
         const engineCarries=executable&&await modules.sim?.matchesEngineCatalog?.(executable)?ENGINE_CARRIES:[]
         const nativeRoundProof=await nativeRoundProofAvailable(modules.sim,executable)
-        return json(res,200,{available:true,simulationAvailable:!!executable,nativeRoundProof,detailDashboard:1,equippedComparison:true,peakObjective:true,customRotation:true,jobProgress:true,allEligibleTeams:true,characterOnlyExclusions:true,supportWeaponNeighbors:true,contextualSupportSets:true,artifactLevelFilter:true,mainDpsRequired:true,build:TEAM_OPTIMIZER_BUILD,historyRevision:cacheRevision,fullFrontend:!!frontend,
+        return json(res,200,{available:true,simulationAvailable:!!executable,nativeRoundProof,detailDashboard:1,equippedComparison:true,peakObjective:true,customRotation:true,jobProgress:true,projectHistory:true,allEligibleTeams:true,characterOnlyExclusions:true,supportWeaponNeighbors:true,contextualSupportSets:true,artifactLevelFilter:true,mainDpsRequired:true,build:TEAM_OPTIMIZER_BUILD,historyRevision:cacheRevision,fullFrontend:!!frontend,
           rvDpsCarries:engineCarries.length?engineCarries:RV_PROBE_CARRIES,supportedCarries:modules.teams.supportedCarries,conditionalCarryOptions:modules.teams.conditionalCarryOptions??{},
           engineCarries,engineActors:engineCarries.length?ENGINE_ACTORS:{},travelerForms:ENGINE_TRAVELERS})
       }
@@ -1428,6 +1703,32 @@ export function makeServer(options={}) {
         const state=req.method==='DELETE'?jobs.cancel(match[1]):jobs.read(match[1])
         if(!state)throw fail('Этот поиск не найден или уже очищен.',404)
         return json(res,200,state)
+      }
+      if(url.pathname.startsWith('/api/team-optimizer/history/')){
+        const historyMatch=url.pathname.match(/^\/api\/team-optimizer\/history\/([a-f0-9]{64})$/)
+        if(!historyMatch)throw fail('Некорректный идентификатор истории.',400)
+        if(!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)||
+           req.headers.origin&&req.headers.origin!==host.origin)throw fail('История доступна только с локальной страницы оптимизатора.',403)
+        if(!cacheRevision||req.headers['x-optimizer-history-revision']!==cacheRevision)
+          throw fail('Версия оптимизатора изменилась. Обнови страницу.',409)
+        const scope=historyMatch[1]
+        if(req.method==='GET')return json(res,200,await projectHistory.read(scope))
+        if(req.method!=='PUT')throw fail('Метод истории не поддерживается.',405)
+        if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']??''))
+          throw fail('История должна быть в JSON.',415)
+        if(Number(req.headers['content-length'])>HISTORY_MAX_BYTES)
+          throw fail('Снимок истории слишком велик.',413)
+        const parts=[];let bytes=0
+        for await(const chunk of req){
+          bytes+=chunk.length
+          if(bytes>HISTORY_MAX_BYTES)throw fail('Снимок истории слишком велик.',413)
+          parts.push(chunk)
+        }
+        let payload
+        try{payload=JSON.parse(Buffer.concat(parts).toString('utf8'))}catch{throw fail('Не удалось прочитать историю JSON.')}
+        const mode=req.headers['x-optimizer-history-mode']
+        if(mode!==undefined&&mode!=='migrate')throw fail('Неизвестный режим сохранения истории.')
+        return json(res,200,await projectHistory.put(scope,payload,{mode}))
       }
       const searchRoute=url.pathname==='/api/team-optimizer/search'
       const replayRoute=url.pathname==='/api/team-optimizer/replay'
@@ -1466,6 +1767,11 @@ export function makeServer(options={}) {
       if(!dir) throw fail('Страница не найдена.',404)
       const target=resolve(dir,'.'+(relative.startsWith('/')?relative:'/'+relative)+(relative.endsWith('/')||!relative?'index.html':''))
       if(!(target.startsWith(dir+sep))) throw fail('Недопустимый путь.',404)
+      // Project history belongs only to its validated, revision-bound API.
+      const comparableTarget=process.platform==='win32'?target.toLowerCase():target
+      const comparableHistory=process.platform==='win32'?historyDir.toLowerCase():historyDir
+      if(comparableTarget===comparableHistory||comparableTarget.startsWith(comparableHistory+sep))
+        throw fail('Файл не найден.',404)
       let file=target
       try {if(!(await stat(file)).isFile())throw Error()}catch{
         const bundledIcon=teamRoute&&relative.match(/^\/media\/([A-Za-z0-9_][A-Za-z0-9_.-]+\.(?:png|webp|jpg))$/i)

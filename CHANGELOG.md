@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.1.3-beta
+- Improved team, gear and final-rotation search; fixed energy-dependent lineups.
+- Persistent local history, English/Russian interface and 2 GiB RAM threshold.
+- 19 priority DPS characters checked against the paired simulator; still experimental.
+
 ## v0.1.2-beta
 - Import multiple GOOD/JSON files, save them locally and switch between named inventories.
 - Inventory-specific current-session optimization history; no reuse across different profiles.

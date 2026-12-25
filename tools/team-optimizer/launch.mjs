@@ -90,7 +90,7 @@ async function inspectLocalListener() {
 // loopback port compare the bytes the browser will actually receive, not a build label.
 async function servesRequestedUi() {
   try {
-    const direct = ['index.html', 'app.js', 'inventory-profiles.js', 'profile-comparison.js', 'comparison-queue.js', 'style.css', 'icons.js', 'artifact-rv.js', 'detail-dashboard.js', 'detail-dashboard.css']
+    const direct = ['index.html', 'app.js', 'inventory-profiles.js', 'project-history.js', 'profile-comparison.js', 'comparison-queue.js', 'style.css', 'icons.js', 'artifact-rv.js', 'detail-dashboard.js', 'detail-dashboard.css', 'i18n-static.js', 'i18n-app-controls.js', 'i18n-app-results.js', 'i18n-game.js', 'i18n-dashboard.js', 'i18n-backend.js', 'i18n.js']
     const assets = direct.map(name=>[path.join(root,'team-optimizer',name),'/team-optimizer/'+name])
     if (frontend) assets.push([path.join(frontend, 'index.html'), '/index.html'],
       [path.join(frontend, 'assets', classicChunk), '/assets/'+classicChunk])
@@ -120,7 +120,7 @@ async function canReuse(caps) {
   if(typeof caps?.historyRevision!=='string'||!/^[a-f0-9]{64}$/.test(caps.historyRevision))return false
   if(caps.historyRevision!==await scoreHistoryRevision(simulator).catch(()=>null))return false
   return typeof TEAM_OPTIMIZER_BUILD==='string'&&caps?.available===true&&caps.build===TEAM_OPTIMIZER_BUILD&&
-    caps.peakObjective===true&&caps.customRotation===true&&caps.jobProgress===true&&caps.allEligibleTeams===true&&
+    caps.peakObjective===true&&caps.customRotation===true&&caps.jobProgress===true&&caps.allEligibleTeams===true&&caps.projectHistory===true&&
     caps.fullFrontend===!!frontend&&(!simulator||caps.simulationAvailable===true)&&await servesRequestedUi()
 }
 
