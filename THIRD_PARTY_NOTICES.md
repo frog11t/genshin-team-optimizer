@@ -8,7 +8,7 @@ Copyright (c) 2020-present, frzyc. The [MIT notice](licenses/Genshin-Optimizer-M
 
 ### Simulation engine
 
-Copyright (c) 2021 The gcsim contributors. The required base is [`00844bb85850969ed23eaeefb8043b8692602368`](https://github.com/KQM-git/kqmsim/tree/00844bb85850969ed23eaeefb8043b8692602368), with the project's paired-seed and per-round verification patches. A generic build from the upstream release page is not a substitute.
+Copyright (c) 2021 The gcsim contributors. The required base is [`00844bb85850969ed23eaeefb8043b8692602368`](https://github.com/KQM-git/kqmsim/tree/00844bb85850969ed23eaeefb8043b8692602368), with the project's paired-seed, per-round verification and buff-audit patches (December 2026). A generic build from the upstream release page is not a substitute.
 
 The [license for this revision](https://raw.githubusercontent.com/KQM-git/kqmsim/00844bb85850969ed23eaeefb8043b8692602368/LICENSE) is **AGPL-3.0-or-later**. Upstream also retains the [earlier MIT notice](https://raw.githubusercontent.com/KQM-git/kqmsim/00844bb85850969ed23eaeefb8043b8692602368/LICENSE-MIT); that does not make the current engine MIT-only. The engine is a separate local executable, not a download performed by the launcher. See [the engine build instructions](engine-source/README.md) for the pinned base, ordered patches and build commands. The upstream [AGPL notice](engine-source/LICENSE) and [legacy MIT notice](engine-source/LICENSE-MIT) are included with the patches. The classic GO integration is not part of the tested standalone path.
 

@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.4-beta
+- Fixed 39 groups of simulation bugs affecting buffs, reactions, energy and damage.
+- Two final regression sweeps passed (74,496 trials total).
+
 ## v0.1.3-beta
 - Improved team, gear and final-rotation search; fixed energy-dependent lineups.
 - Persistent local history, English/Russian interface and 2 GiB RAM threshold.

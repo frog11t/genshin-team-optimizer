@@ -6,7 +6,7 @@
 
 ## Запуск (Windows x64)
 
-1. Скачай **Genshin-Team-Optimizer-Windows-x64-Portable-v0.1.2-beta.zip** со [страницы релизов](https://github.com/frog11t/genshin-team-optimizer/releases). Выбирай portable-архив, а не Source code.
+1. Скачай **Genshin-Team-Optimizer-Windows-x64-Portable-v0.1.4-beta.zip** со [страницы релизов](https://github.com/frog11t/genshin-team-optimizer/releases). Выбирай portable-архив, а не Source code.
 2. Распакуй архив целиком и запусти **Start-Team-Optimizer.bat**. Оставь окно открытым. Node.js, Git и Go устанавливать не нужно.
 3. Добавь один или несколько GOOD/JSON со своими персонажами, оружием и артефактами. Выбирай нужный файл в списке «Инвентарь», затем главного героя и нажимай «Оптимизировать отряд».
 

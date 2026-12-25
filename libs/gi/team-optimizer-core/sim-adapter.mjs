@@ -360,7 +360,7 @@ const requiredBurstMissed=(cfg,actor,evidence)=>({
   reason:'Симуляция недоступна: Не выполнена обязательная ульта: '+actor+'.',
 })
 
-export const NATIVE_ROUND_PROOF_ENGINE_REVISION=ENGINE_BASE_REVISION+'-paired-seed1-roundproof1'
+export const NATIVE_ROUND_PROOF_ENGINE_REVISION=ENGINE_BASE_REVISION+'-paired-seed1-roundproof1-buffaudit1'
 export async function hasNativeRoundProof(executable){
   return (await engineRevision(executable))===NATIVE_ROUND_PROOF_ENGINE_REVISION
 }
