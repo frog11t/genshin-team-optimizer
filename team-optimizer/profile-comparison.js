@@ -11,6 +11,7 @@ export function makeComparisonSnapshot(row,meta,{profile,build,proofValid}={}){
  const peak=positive(s.cumulativePeak?.dps)&&Number.isFinite(s.cumulativePeak?.atSeconds)?s.cumulativePeak.dps:null
  const data={
   profileId:profile.id,name:profile.name,build,members:Object.freeze(members.slice()),
+   ...(row.rankedCarryRole==='other'?{rankedCarryRole:'other',highestDpsCharacter:row.highestDpsCharacter,selectedCharacterDps:row.selectedCharacterDps,highestCharacterDps:row.highestCharacterDps}:{}),
   average:s.dps,peak,peakAt:peak===null?null:s.cumulativePeak.atSeconds,
   duration:positive(s.duration),seed:Number.isSafeInteger(s.seed)?s.seed:null,
   rotation:text(row.rotation?.label)||text(s.rotation?.label),

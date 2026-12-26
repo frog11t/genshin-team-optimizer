@@ -22,6 +22,7 @@ function result(dps=1000,extra={}){
  const opts={...settings,...extra}
  const row={members:goodA.characters.map(x=>x.key),rotation:{id:'A',body:'nefer skill;'},assignments:{},
   simulation:{supported:true,method:'gcsim',profileId:'A',iterations:96,rounds:opts.rounds,dps,seed:254123,targetLevel:opts.targetLevel,targetResistance:opts.targetResistancePct/100,
+   memberDps:{Nefer:dps*.6,Bennett:dps*.2,Sucrose:dps*.1,Xingqiu:dps*.1},
    cumulativePeak:{dps:dps*1.25,atSeconds:20},
    roundProof:{schema:'optimizer-round-proof/v1',complete:true,trials:96,qualifiedTrials:96,seed:'254123',configSha256:'c'.repeat(64),
    failures:{invalid_marker_trials:0,missing_evidence_trials:0,incomplete_marker_trials:0,no_successful_combat_trials:0},rounds:[{index:0,markerTrials:96,combatTrials:96},{index:1,markerTrials:96,combatTrials:96}]}}}
@@ -194,4 +195,52 @@ test('large final rotation ledger stays in live export but history persists boun
    assert.deepEqual(JSON.parse(JSON.stringify(out.meta.finalRotationSweep)),counters)
    assert.equal(out.results[0].simulation.dps,1000+r.settings.targetLevel-90)
  }
+})
+
+test('new two-role schema accepts strict other-only and separate same roster; current unmarked or missing personal DPS fails closed',()=>{
+ const ctx=vm.createContext({list:x=>Array.isArray(x)?x:[],memberKeys:r=>r.members.map(x=>typeof x==='string'?x:x.key),validPeak:s=>Number.isFinite(s?.cumulativePeak?.dps)})
+ vm.runInContext(validate+'\n'+ranking+'\nthis.valid=validTeamSearchResponse;this.groups=rankedResultGroups',ctx)
+ const out=result(),row=out.results[0]
+ row.simulation.memberDps={Nefer:600,Bennett:200,Sucrose:100,Xingqiu:100}
+ const other=structuredClone(row)
+ other.rotation.id='B';other.simulation.profileId='B';other.simulation.memberDps={Nefer:200,Bennett:600,Sucrose:100,Xingqiu:100}
+ Object.assign(other,{rankedCarryRole:'other',highestDpsCharacter:'Bennett',selectedCharacterDps:200,highestCharacterDps:600})
+ out.otherCarryResults=[other];out.meta.roleTabsVersion=1
+ assert.equal(ctx.valid(out),true)
+ assert.equal(ctx.groups(out,'main').length,1);assert.equal(ctx.groups(out,'other').length,1)
+ const only={...out,results:[]}
+ assert.equal(ctx.valid(only),true);assert.equal(ctx.groups(only).length,0)
+ const missing=structuredClone(out);delete missing.results[0].simulation.memberDps
+ assert.equal(ctx.valid(missing),false);assert.equal(ctx.groups(missing).length,0)
+ const wrong=structuredClone(other);delete wrong.rankedCarryRole
+ assert.equal(ctx.valid({...out,results:[wrong]}),false);assert.equal(ctx.groups({...out,results:[wrong]}).length,0)
+ const fake=structuredClone(other);fake.highestDpsCharacter='Sucrose'
+ assert.equal(ctx.valid({...out,otherCarryResults:[fake]}),false)
+ const noProof=structuredClone(other);noProof.simulation.roundProof.qualifiedTrials=95
+ assert.equal(ctx.valid({...out,otherCarryResults:[noProof]}),false)
+})
+test('secondary-only history retains exactly union of five top averages and five top peaks and restores truthful native member data',async t=>{
+ const root=await setup(t),c=client(createProjectHistoryStore(root)),one=freshCache(c)
+ await one.bindInventory(goodA,'standalone-inventory:role-test')
+ const out=result(),base=out.results[0];out.results=[];out.otherCarryResults=[];out.meta.roleTabsVersion=1
+ const actors=['Barbara','Kaeya','Lisa','Amber','Fischl','Collei','Beidou','KukiShinobu','Diona','Mona','Furina','Rosaria']
+ for(let i=0;i<12;i++){
+  const row=structuredClone(base),actor=actors[i]
+  row.members=['Nefer',actor,'Sucrose','Xingqiu'];row.rotation.id='R'+i;row.simulation.profileId=row.rotation.id
+  row.simulation.dps=1000+i;row.simulation.cumulativePeak.dps=2000-i
+  row.simulation.memberDps={Nefer:200,[actor]:600+i,Sucrose:100,Xingqiu:100}
+  Object.assign(row,{rankedCarryRole:'other',highestDpsCharacter:actor,selectedCharacterDps:200,highestCharacterDps:600+i})
+  out.otherCarryResults.push(row)
+ }
+ const key=one.key({inventory:true,...settings},buildFor(revision))
+ assert.equal(one.remember(key,out,'average',['','','']),true)
+ await c.flush(one.scopeId())
+ const two=freshCache(c)
+ assert.equal(await two.bindInventory(goodA,'standalone-inventory:role-test'),true)
+ const restored=two.read(two.recent(buildFor(revision))[0].id)
+ assert.equal(restored.results.length,0);assert.equal(restored.otherCarryResults.length,10)
+ assert.equal(restored.otherCarryResults[0].highestCharacterDps,611)
+ assert.equal(restored.otherCarryResults[0].simulation.memberDps.Rosaria,611)
+ assert.equal(restored.otherCarryResults.every(r=>r.rankedCarryRole==='other'),true)
+ assert.equal(restored.meta.roleTabsVersion,1)
 })

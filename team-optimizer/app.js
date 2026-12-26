@@ -60,6 +60,7 @@ function portraitSelect(select){
 const isLocal = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
 const embedded = window.parent !== window
 let caps=null, inventory=null, running=null, generation=0, lastResults=null, customNext=null
+let activeResultRole='main',activeResultMetric='average'
 let localInventoryBusy=!embedded&&isLocal, comparisonRunning=false, activeComparisonQueue=null
 const comparisonSlots={A:null,B:null},comparisonPlans={A:null,B:null},comparisonQueuedResults=new Map()
 let comparisonProgress=''
@@ -499,13 +500,13 @@ function createTeamTabResultCache({
   const artifact=a=>a&&typeof a==='object'?pick(a,['id','setKey','slotKey','mainStatKey','rarity','level','substats','location']):a
   const projectGear=g=>({...pick(g,['weaponId','artifactIds','uncreditedSet']),weapon:weapon(g.weapon),
    artifacts:Array.isArray(g.artifacts)?g.artifacts.map(artifact):Object.fromEntries(Object.entries(g.artifacts||{}).map(([k,a])=>[k,artifact(a)]))})
-  const row=r=>({...pick(r,['members','historyRosterOrder','displayObjective','specialLabel','gearSource','offSetUpgrade']),
+  const row=r=>({...pick(r,['members','historyRosterOrder','displayObjective','specialLabel','gearSource','offSetUpgrade','carryRole','rankedCarryRole','highestDpsCharacter','selectedCharacterDps','highestCharacterDps']),
    rotation:rotation(r.rotation),simulation:compactSim(r.simulation),assignments:Object.fromEntries(Object.entries(r.assignments||{}).filter(([,g])=>g).map(([k,g])=>[k,projectGear(g)])),
    ...(r.simplerRotation?{simplerRotation:{...pick(r.simplerRotation,['easeReason']),rotation:rotation(r.simplerRotation.rotation),simulation:compactSim(r.simplerRotation.simulation)}}:{})})
   const pack=r=>({...row(r),...(r.metricLeaders?{metricLeaders:Object.fromEntries(Object.entries(r.metricLeaders).map(([k,a])=>[k,row(a)]))}:{})})
   const finalRotationSweep=historySweepSummary(out.meta?.finalRotationSweep)
-  return {results:out.results.map(pack),additionalResults:list(out.additionalResults).map(pack),
-   meta:{...pick(out.meta,['objective','rounds','targetLevel','targetResistance','freezable','teamCandidates','rostersConfirmed','searchContext','rvCalibration','nativeRoundProof','historyTopFive']),
+  return {results:out.results.map(pack),additionalResults:list(out.additionalResults).map(pack),...(Array.isArray(out.otherCarryResults)?{otherCarryResults:out.otherCarryResults.map(pack)}:{}),
+   meta:{...pick(out.meta,['objective','rounds','targetLevel','targetResistance','freezable','teamCandidates','rostersConfirmed','searchContext','rvCalibration','nativeRoundProof','historyTopFive','roleTabsVersion']),
     ...(finalRotationSweep?{finalRotationSweep}:{}),historyCompact:true}}
  }
  function remember(id,out,objective,rawPins,{writeProject=true}={}){
@@ -513,13 +514,13 @@ function createTeamTabResultCache({
   const cleanRow=({metricLeaders,...row})=>row
   // Reuse the live ranking across both transport formats: normal rows and
   // additionalResults. Persist the other verified leader of retained rosters.
-  const groups=rankedResultGroups(out), other=objective==='peak'?'average':'peak'
-  const seen=new Set()
-  function topFive(metric){
-   const rows=[],ranked=rankResultGroups(groups,metric).filter(g=>resultMetric(g.leaders[metric],metric)>0).slice(0,5)
+  const groups=rankedResultGroups(out),offGroups=rankedResultGroups(out,'other'), other=objective==='peak'?'average':'peak'
+  const seen=new Set(),offSeen=new Set()
+  function topFive(metric,groupsForRole=groups,roleSeen=seen){
+   const rows=[],ranked=rankResultGroups(groupsForRole,metric).filter(g=>resultMetric(g.leaders[metric],metric)>0).slice(0,5)
    for(const g of ranked){
-    if(seen.has(g))continue
-    seen.add(g)
+    if(roleSeen.has(g))continue
+    roleSeen.add(g)
     const main=g.leaders[metric],altMetric=metric==='peak'?'average':'peak',alt=g.leaders[altMetric]
     const row={...cleanRow(main),historyRosterOrder:g.order}
     if(alt&&alt!==main&&resultMetric(alt,altMetric)>0&&variantKey(alt)!==variantKey(main))row.metricLeaders={[altMetric]:cleanRow(alt)}
@@ -529,11 +530,11 @@ function createTeamTabResultCache({
   }
   // The five highest peaks can belong to entirely different teams than the five
   // best averages. Retain the union once; each history view still displays five.
-  const results=topFive(objective),first=results[0]
+  const results=topFive(objective),otherCarryResults=[...topFive(objective,offGroups,offSeen),...topFive(other,offGroups,offSeen)],first=results[0]??otherCarryResults[0]
   if(!first)return false
   const {finalRotationSweep:liveSweep,...otherMeta}=out.meta??{}
   const finalRotationSweep=historySweepSummary(liveSweep)
-  let cached={results,additionalResults:topFive(other),meta:{...otherMeta,...(finalRotationSweep?{finalRotationSweep}:{}),historyTopFive:true},warnings:out.warnings}
+  let cached={results,additionalResults:topFive(other),...(Array.isArray(out.otherCarryResults)?{otherCarryResults}:{}),meta:{...otherMeta,...(finalRotationSweep?{finalRotationSweep}:{}),historyTopFive:true},warnings:out.warnings}
   const team=Array.isArray(first.members)?first.members.slice(0,4).map(k=>typeof k==='string'?k:k?.key).filter(k=>typeof k==='string'&&k.length<=120):[]
   const scope=decodeRecentKey(id)
   const pins=Array.isArray(rawPins)&&rawPins.length===3&&rawPins.every(x=>typeof x==='string'&&x.length<=120)?rawPins.slice():null
@@ -658,7 +659,7 @@ function changeTeamResultDraft(){
  }
  recoverPreviousTeamResult()
 }
-function clearResult(){if(teamRenderedKey)saveVisibleGoView(null);teamRenderedKey=null;$('start').textContent='Оптимизировать отряд';lastResults=null;$('results').replaceChildren();$('result-ranking')?.remove();$('result-area').hidden=true;$('save').hidden=true;$('show-more').hidden=true;$('show-more').onclick=null;$('job-progress').hidden=true}
+function clearResult(){if(teamRenderedKey)saveVisibleGoView(null);teamRenderedKey=null;$('start').textContent='Оптимизировать отряд';lastResults=null;$('results').replaceChildren();$('result-ranking')?.remove();$('result-role-tabs')?.remove();$('results').removeAttribute('role');$('results').removeAttribute('aria-labelledby');$('result-area').hidden=true;$('save').hidden=true;$('show-more').hidden=true;$('show-more').onclick=null;$('job-progress').hidden=true}
 function charKeys(){
  const keys=[...new Set((inventory?.characters||[]).map(c=>c.key).filter(k=>typeof k==='string'&&k))]
  const ownedTraveler=keys.some(k=>travelerAlias.test(k))
@@ -794,7 +795,7 @@ function validateTeamInventory(good){
 // Enforce the same strict-round receipt on first display and on hydration.
 function completeTeamResultProof(out,requireRanked=false){
  let scores=0
- for(const row of [...out.results,...list(out.additionalResults)]){
+ for(const row of [...out.results,...list(out.additionalResults),...list(out.otherCarryResults)]){
   for(const variant of [row,...Object.values(row.metricLeaders||{})]){
    for(const item of [variant,variant?.simplerRotation]){
     const s=item?.simulation
@@ -815,12 +816,31 @@ function completeTeamResultProof(out,requireRanked=false){
  }
  return !requireRanked||scores>0
 }
+// Personal DPS is the native full-run mean, independent of team ranking metric.
+function measuredPersonalRole(row,sim=row?.simulation){
+ if(!Array.isArray(row?.members)||row.members.length!==4)return 'missing'
+ const members=row.members.map(x=>typeof x==='string'?x:x?.key),dps=sim?.memberDps
+ if(new Set(members).size!==4||members.some(k=>!dps||!Object.hasOwn(dps,k)||!Number.isFinite(dps[k])||dps[k]<0))return 'missing'
+ const highest=Math.max(...members.map(k=>dps[k])),personal=dps[members[0]]
+ if(highest<=0)return 'missing'
+ return personal>0&&personal>=highest-Math.max(1e-6,highest*1e-10)?'main':'other'
+}
+function verifiedOtherCarryRow(row){
+ const s=row?.simulation
+ if(row?.rankedCarryRole!=='other'||s?.method!=='gcsim'||s.iterations!==96||s.supported!==true||!Number.isInteger(s.rounds)||s.rounds<2||!Number.isFinite(s.dps)||s.dps<=0||measuredPersonalRole(row)!=='other')return false
+ const members=row.members.map(x=>typeof x==='string'?x:x?.key),dps=s.memberDps,leader=row.highestDpsCharacter,selected=members[0]
+ return leader!==selected&&members.includes(leader)&&row.selectedCharacterDps===dps[selected]&&row.highestCharacterDps===dps[leader]&&members.every(k=>dps[k]<=dps[leader])
+}
 function validTeamSearchResponse(out){
- if(!Array.isArray(out?.results)||out.additionalResults!==undefined&&!Array.isArray(out.additionalResults))return false
+ if(!Array.isArray(out?.results)||out.additionalResults!==undefined&&!Array.isArray(out.additionalResults)||out.otherCarryResults!==undefined&&!Array.isArray(out.otherCarryResults))return false
  const valid=row=>row&&typeof row==='object'&&Array.isArray(row.members)&&row.members.length===4&&
    new Set(row.members.map(x=>typeof x==='string'?x:x?.key)).size===4&&
    row.members.every(x=>typeof (typeof x==='string'?x:x?.key)==='string'&&!!(typeof x==='string'?x:x?.key))
- return out.results.every(valid)&&(!out.additionalResults||out.additionalResults.every(valid))
+ const current=Array.isArray(out.otherCarryResults)||out.meta?.roleTabsVersion===1
+ const mainRow=row=>valid(row)&&row.rankedCarryRole!=='other'&&(measuredPersonalRole(row)==='main'||measuredPersonalRole(row)==='missing'&&(!current||row.simulation?.supported!==true||!Number.isFinite(row.simulation.dps)||row.simulation.dps<=0))
+ const main=row=>mainRow(row)&&Object.values(row.metricLeaders||{}).every(mainRow)
+ const off=row=>valid(row)&&verifiedOtherCarryRow(row)&&completeTeamResultProof({results:[row]},true)&&Object.values(row.metricLeaders||{}).every(v=>valid(v)&&verifiedOtherCarryRow(v))
+ return out.results.every(main)&&(!out.additionalResults||out.additionalResults.every(main))&&(!list(out.otherCarryResults).length||out.meta?.nativeRoundProof===true&&out.otherCarryResults.every(off))
 }
 function finishTeamRunStatus(message,bad=false){
  const restored=typeof recoverPreviousTeamResult==='function'&&recoverPreviousTeamResult()
@@ -841,7 +861,7 @@ function saveVisibleGoView(metric){
  try{
   const record=metric&&teamResultCache.recentRequest(teamRenderedKey,teamRecentBuild())
   if(!record){const old=JSON.parse(sessionStorage.getItem(k)||'null');if(old?.scope===scope)sessionStorage.removeItem(k);return}
-  const data=JSON.stringify({scope,build:teamRecentBuild(),settings:record.settings,metric})
+  const data=JSON.stringify({scope,build:teamRecentBuild(),settings:record.settings,metric,role:activeResultRole})
   if(data.length<=16000)sessionStorage.setItem(k,data);else sessionStorage.removeItem(k)
  }catch{/* Missing storage never changes an actual result. */}
 }
@@ -855,6 +875,7 @@ function resumeVisibleGoView(){
   if(!v||v.scope!==teamResultCache.scopeId()||v.build!==teamRecentBuild()||!v.settings||!['average','peak'].includes(v.metric))return false
   const id=teamResultCache.key({...v.settings,inventory:true},v.build)
   if(!teamResultCache.recentRequest(id,v.build)||!restoreTeamRecent(id))return false
+  if(v.role==='other')$('result-role-other')?.click()
   const buttons=$('result-ranking')?.querySelectorAll('button')
   buttons?.[v.metric==='peak'?1:0]?.click()
   return true
@@ -894,7 +915,7 @@ const localVisibleHistory=new Map()
 function rememberStandaloneProfileView(){
  if(!localActive||!lastResults||!teamRenderedKey)return
  const build=teamRecentBuild(), record=teamResultCache.recentRequest(teamRenderedKey,build)
- if(record)localVisibleHistory.set(localActive,{build,settings:record.settings})
+ if(record)localVisibleHistory.set(localActive,{build,settings:record.settings,role:activeResultRole,metric:activeResultMetric})
 }
 function resumeStandaloneProfileView(){
  const p=pendingLocalView
@@ -903,7 +924,11 @@ function resumeStandaloneProfileView(){
  if(p.id!==localActive||p.inventory!==inventory||p.generation!==generation||running||teamPendingKey||lastResults)return false
  const build=teamRecentBuild(),saved=localVisibleHistory.get(p.id)
  const key=saved?.build===build?teamResultCache.key({...saved.settings,inventory:true},build):null
- if(key&&teamResultCache.recentRequest(key,build)&&restoreTeamRecent(key))return true
+ if(key&&teamResultCache.recentRequest(key,build)&&restoreTeamRecent(key)){
+  if(saved.role==='other')$('result-role-other')?.click()
+  $('result-ranking')?.querySelectorAll('button')?.[saved.metric==='peak'?1:0]?.click()
+  return true
+ }
  const recent=teamResultCache.recent(build)[0]
  return !!recent&&restoreTeamRecent(recent.id)
 }
@@ -1504,6 +1529,8 @@ function dpsLabels(sim,objective,ranked=true,meanClass='dps-value'){
 function simplerRotationView(row,objective){
  const a=row?.simplerRotation, sim=a?.simulation, base=row?.simulation, rotation=a?.rotation
  const original=row?.rotation?.body??base?.rotation?.body
+ const originalRole=measuredPersonalRole(row,base),simplerRole=measuredPersonalRole(row,sim)
+ if(originalRole==='other'&&simplerRole!=='other'||originalRole==='main'&&simplerRole==='other')return null
  const positive=n=>Number.isFinite(n)&&n>0
  if(base?.supported!==true||!positive(base.dps)||sim?.supported!==true||!positive(sim?.dps)||
     typeof rotation?.body!=='string'||!rotation.body.trim()||(typeof original==='string'&&rotation.body.trim()===original.trim()))return null
@@ -1540,9 +1567,15 @@ function renderSimplerRotation(row,objective){
  })
  return box
 }
+function verifiedOtherAlternative(row,a){
+ if(a?.rankedCarryRole!=='other'||measuredPersonalRole(row,a)!=='other')return false
+ const members=memberKeys(row),dps=a.memberDps,leader=a.highestDpsCharacter
+ return leader!==members[0]&&members.includes(leader)&&a.selectedCharacterDps===dps[members[0]]&&a.highestCharacterDps===dps[leader]&&members.every(k=>dps[k]<=dps[leader])
+}
 function renderAlternatives(alternatives,objective,row,meta){
  const easier=simplerRotationView(row,objective)?.rotation
  const opts=list(alternatives).filter(x=>Number.isFinite(x?.dps)&&
+    (row.rankedCarryRole!=='other'||verifiedOtherAlternative(row,x))&&
     (!easier||!((typeof x.id==='string'&&x.id===easier.id)||x.body===easier.body)))
  if(!opts.length)return null
  const section=el('details',null,'alternatives')
@@ -1551,6 +1584,7 @@ function renderAlternatives(alternatives,objective,row,meta){
   const d=el('details',null,'alternative')
   const head=el('summary'), content=el('span',null,'alternative-head')
   content.append(el('strong',a.label||'Вариант'),dpsLabels(a,objective,true,'alternative-dps'))
+  if(row.rankedCarryRole==='other'){const label=damageLeaderLabel(memberKeys(row)[0],a.highestDpsCharacter,a.selectedCharacterDps,a.highestCharacterDps);if(label)content.append(label)}
   const change=objective==='peak'?a.peakDifference:a.difference
   if(Number.isFinite(change))content.append(el('span','К выбранной ротации: '+(change>0?'+':change<0?'−':'')+fmt(Math.abs(change))+' DPS','muted'))
   head.append(content);d.append(head)
@@ -1634,6 +1668,18 @@ function draftFromMeasuredRoster(out,members,sim,button){
  }
  return pick
 }
+function damageLeaderLabel(selected,leader,selectedDps,leaderDps){
+ if(typeof leader!=='string'||typeof selected!=='string'||selected===leader||!Number.isFinite(selectedDps)||!Number.isFinite(leaderDps)||leaderDps<=selectedDps)return null
+ const node=el('span',null,'other-damage-leader')
+ for(const [label,k,value] of [['Лидер урона:',leader,leaderDps],['Выбранный герой:',selected,selectedDps]]){
+  const line=el('span',null,'other-damage-leader-line')
+  line.append(el('span',label),el('strong',nameOf(k)),el('span',fmt(value)+' DPS'));node.append(line)
+ }
+ return node
+}
+function otherDamageLeaderLabel(row){
+ return verifiedOtherCarryRow(row)?damageLeaderLabel(memberKeys(row)[0],row.highestDpsCharacter,row.selectedCharacterDps,row.highestCharacterDps):null
+}
 function resultBody(r,meta,objective,out){
  const members=memberKeys(r),sim=r.simulation,inner=el('div',null,'candidate-body')
  if(Number.isFinite(sim?.dps)){
@@ -1716,6 +1762,7 @@ function renderCrossProfileComparison(){
    const roster=el('div',null,'cross-compare-roster');for(const k of snap.members)roster.append(person(k,'span','party-member'))
    card.append(roster,el('strong','Средний '+fmt(snap.average)+' DPS','cross-compare-value'),
     el('span',snap.peak===null?'Пик: нет данных':'Пик '+fmt(snap.peak)+' DPS · '+fmt(snap.peakAt,2)+' с','cross-compare-peak'),el('p',comparisonEncounterLine(snap.conditions),'note'))
+   if(snap.rankedCarryRole==='other'){const label=damageLeaderLabel(snap.members[0],snap.highestDpsCharacter,snap.selectedCharacterDps,snap.highestCharacterDps);if(label)card.append(label)}
    if(snap.rotation)card.append(el('p','Ротация: '+snap.rotation,'note cross-compare-name'))
   }else if(plan){
    const r=plan.request
@@ -1781,7 +1828,8 @@ function confirmQueuedComparison(plan,out){
  if(!validTeamSearchResponse(out)||m?.nativeRoundProof!==true||!completeTeamResultProof(out,true)||m.objective!==b.objective||
   m.rounds!==b.rounds||m.freezable!==b.freezable||m.targetLevel!==b.targetLevel||m.targetResistance!==b.targetResistancePct/100)
   throw Error('Не подтверждены полный прогон или параметры расчёта.')
- const best=rankResultGroups(rankedResultGroups(out),b.objective).find(g=>resultMetric(g.leaders[b.objective],b.objective)>0)?.leaders[b.objective]
+ const pick=role=>rankResultGroups(rankedResultGroups(out,role),b.objective).find(g=>resultMetric(g.leaders[b.objective],b.objective)>0)?.leaders[b.objective]
+ const best=pick('main')??pick('other')
  if(!best||memberKeys(best)[0]!==b.carry||b.locked.some(k=>!memberKeys(best).includes(k))||b.excluded.some(k=>memberKeys(best).includes(k))||
   best.simulation?.rounds!==b.rounds||best.simulation?.targetLevel!==b.targetLevel||best.simulation?.targetResistance!==b.targetResistancePct/100)
   throw Error('Не найден подтверждённый отряд для выбранных условий.')
@@ -1863,7 +1911,7 @@ function resultMetric(row,metric){
  if(metric==='average')return s.dps
  return validPeak(s)&&s.cumulativePeak.dps>0?s.cumulativePeak.dps:-1
 }
-function rankedResultGroups(out){
+function rankedResultGroups(out,role='main'){
  const groups=new Map()
  const add=(key,row)=>{
   if(!groups.has(key))groups.set(key,[])
@@ -1871,11 +1919,14 @@ function rankedResultGroups(out){
   if(!rows.includes(row))rows.push(row)
  }
  const keyOf=row=>Array.isArray(row?.members)?memberKeys(row).sort().join('|'):''
- for(const row of [...list(out.results),...list(out.additionalResults)]){
-  const key=keyOf(row);if(!key)continue
+ const roleRows=role==='other'?list(out.otherCarryResults):[...list(out.results),...list(out.additionalResults)]
+ const current=Array.isArray(out.otherCarryResults)||out.meta?.roleTabsVersion===1
+ const eligible=row=>role==='other'?verifiedOtherCarryRow(row)&&completeTeamResultProof({results:[row]},true):row?.rankedCarryRole!=='other'&&(measuredPersonalRole(row)==='main'||measuredPersonalRole(row)==='missing'&&(!current||resultMetric(row,'average')<=0))
+ for(const row of roleRows){
+  const key=keyOf(row);if(!key||!eligible(row))continue
   add(key,row)
   for(const alternate of Object.values(row.metricLeaders||{})){
-   if(keyOf(alternate)===key)add(key,alternate)
+   if(keyOf(alternate)===key&&eligible(alternate))add(key,alternate)
   }
  }
  return [...groups.values()].map((rows,order)=>{
@@ -1921,16 +1972,20 @@ function emptySearchStatus(meta,unavailable,{engine,carry,automatic,manual}){
 }
 function render(out){
  $('result-area').hidden=false;$('results').replaceChildren();$('job-progress').hidden=true
- $('result-ranking')?.remove()
+ $('result-ranking')?.remove();$('result-role-tabs')?.remove();$('results').removeAttribute('role');$('results').removeAttribute('aria-labelledby')
  const meta=out.meta||{}
- let metric=meta.objective==='peak'?'peak':'average'
+ let metric=meta.objective==='peak'?'peak':'average',role='main'
+ activeResultRole=role;activeResultMetric=metric
  const coverage=$('result-coverage')
  coverage.hidden=!Number.isInteger(meta.teamCandidates)||!Number.isInteger(meta.rostersConfirmed)
  coverage.textContent=coverage.hidden?'':'Составов в поиске: '+meta.teamCandidates+' · подтверждено: '+meta.rostersConfirmed
- const groups=rankedResultGroups(out), more=$('show-more')
- const hasDps=groups.some(({leaders})=>leaders.peak||leaders.average)
- const forView=()=>{const rows=rankResultGroups(groups,metric);return meta.historyTopFive===true?rows.slice(0,5):rows}
+ const buckets={main:rankedResultGroups(out),other:rankedResultGroups(out,'other')},more=$('show-more')
+ const hasDps=Object.values(buckets).some(groups=>groups.some(({leaders})=>leaders.peak||leaders.average))
+ const forView=()=>{const rows=rankResultGroups(buckets[role],metric);return meta.historyTopFive===true?rows.slice(0,5):rows}
  let ordered=forView(),shown=0
+ function renderEmptyRole(){
+  if(!ordered.length)$('results').append(el('p',role==='main'?'Нет подтверждённых отрядов, где выбранный герой лидирует по урону.':'Нет подтверждённых отрядов, где другой герой наносит больше урона.','note role-empty'))
+ }
  function hydrateWhenOpen(details,fill){
   let populated=false
   function maybe(){if(details.open&&!populated){populated=true;fill()}}
@@ -1947,7 +2002,7 @@ function render(out){
    party.append(...members.map(k=>person(k,'span','party-member')))
    const sim=r.simulation
    sums.append(resultMetric(r,'average')>0?dpsLabels(sim,metric,score>0):el('span','Без DPS','no-dps'))
-   head.append(party,sums);summary.append(head);det.open=shown+i===0;det.append(summary);firstNew??=summary
+   head.append(party,sums);const roleLabel=otherDamageLeaderLabel(r);if(roleLabel)head.append(roleLabel);summary.append(head);det.open=shown+i===0;det.append(summary);firstNew??=summary
    hydrateWhenOpen(det,()=>{
     const measured=resultMetric(r,'average')>0
     const easier=measured?renderSimplerRotation(r,metric):null
@@ -1961,6 +2016,7 @@ function render(out){
      const vMetric=v.displayObjective||metric
      labels.append(el('strong',v.specialLabel||(v===leaders.peak?'Лучший по пиковому DPS':v===leaders.average?'Лучший по среднему DPS':'Другая сборка')))
      labels.append(dpsLabels(v.simulation,vMetric,vMetric!=='peak'||validPeak(v.simulation)))
+     const roleLabel=otherDamageLeaderLabel(v);if(roleLabel)labels.append(roleLabel)
      name.append(labels);variant.append(name);det.append(variant)
      hydrateWhenOpen(variant,()=>{
       const easier=renderSimplerRotation(v,vMetric)
@@ -1971,10 +2027,26 @@ function render(out){
    })
    $('results').append(det)
   }
+  if(shown===0&&!ordered.length)renderEmptyRole()
   shown=Math.min(shown+batch,ordered.length);more.hidden=shown===ordered.length
   if(focus&&firstNew)firstNew.focus({preventScroll:true})
  }
  if(hasDps){
+  const tabs=el('div',null,'result-role-tabs');tabs.id='result-role-tabs';tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Категории результатов')
+  const tabButtons=new Map()
+  const selectRole=next=>{
+   if(next===role)return
+   role=next;activeResultRole=role
+   for(const [id,b] of tabButtons){b.setAttribute('aria-selected',String(role===id));b.tabIndex=role===id?0:-1}
+   $('results').setAttribute('aria-labelledby','result-role-'+role);ordered=forView();shown=0;$('results').replaceChildren();page();saveVisibleGoView(metric)
+  }
+  for(const [key,label] of [['main','Выбранный герой лидирует'],['other','Другой герой наносит больше урона']]){
+   const button=el('button',null,'result-role-button');button.type='button';button.id='result-role-'+key;button.setAttribute('role','tab');button.setAttribute('aria-selected',String(role===key));button.setAttribute('aria-controls','results');button.tabIndex=role===key?0:-1
+   button.append(el('span',label),el('span',String(meta.historyTopFive===true?Math.min(5,buckets[key].length):buckets[key].length),'result-role-count'))
+   button.onclick=()=>selectRole(key);tabButtons.set(key,button);tabs.append(button)
+   button.addEventListener('keydown',e=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;e.preventDefault();const next=e.key==='Home'?'main':e.key==='End'?'other':key==='main'?'other':'main';selectRole(next);tabButtons.get(next)?.focus()})
+  }
+  $('results').setAttribute('role','tabpanel');$('results').setAttribute('aria-labelledby','result-role-'+role);$('results').before(tabs)
   const bar=el('div',null,'result-ranking');bar.id='result-ranking'
   const label=el('span','Сортировка','result-ranking-label')
   const control=el('div',null,'result-ranking-control')
@@ -1987,7 +2059,7 @@ function render(out){
    buttons.set(key,button);control.append(button)
    button.onclick=()=>{
     if(metric===key)return
-    metric=key;saveVisibleGoView(metric)
+    metric=key;activeResultMetric=metric;saveVisibleGoView(metric)
     for(const [id,b] of buttons)b.setAttribute('aria-pressed',String(metric===id))
     ordered=forView()
     const batch=Math.max(shown,20);shown=0
@@ -1997,7 +2069,7 @@ function render(out){
   bar.append(label,control);$('results').before(bar)
  }
  more.onclick=()=>page(true);page()
- lastResults=out;$('save').hidden=!groups.length;saveVisibleGoView(hasDps?metric:null)
+ lastResults=out;$('save').hidden=!hasDps;saveVisibleGoView(hasDps?metric:null)
  if(!hasDps){
   const key=$('carry').value
   status(emptySearchStatus(meta,out?.unavailableRosters,{
@@ -2209,7 +2281,7 @@ $('query').addEventListener('submit',async e=>{
   if(g===generation&&!sharedInventoryFresh&&requestKey===teamPendingKey)
    teamResultCache.remember(requestKey,out,body.objective,rawPins)
   if(g===generation&&exactNow){
-   const hasMeasured=out.results.some(row=>resultMetric(row,body.objective)>0)
+   const hasMeasured=[...out.results,...list(out.additionalResults),...list(out.otherCarryResults)].some(row=>resultMetric(row,body.objective)>0)
    if(!hasMeasured&&teamResultCache.read(requestKey)){
     teamPendingKey=null
     finishTeamRunStatus('Новый запуск не дал результата DPS.',true)

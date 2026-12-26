@@ -8,6 +8,7 @@ import {indexOwnedPhysicalItems} from './physical-inventory-index.mjs'
 import {artifactDataIssue,weaponDataIssue} from './gear-inventory-validation.mjs'
 import {rotationBehaviorKey as profileKey} from './rotation-behavior.mjs'
 import {mainDpsStatus} from './main-dps-role.mjs'
+import {roleDetails,secondaryEvidence,secondaryCandidateQueues,secondaryRows} from './other-carry-results.mjs'
 import {rotationEase} from './rotation-ease.mjs'
 import {prepareOffSetUpgrade,proposeOffSetUpgrade} from './off-set-upgrade.mjs'
 import {monaMainGear} from './mona-carry-profiles.mjs'
@@ -39,7 +40,7 @@ import {proposeIttoSoloGeoEnergy,proposeIttoErSands,proposeIttoDoubleHydroErSand
 import {citlaliMeltCatchId,citlaliMeltCoreId,citlaliMeltStrictId,isCitlaliMeltEnergyDraft,citlaliMeltNeedsQ,proposeCitlaliMeltEnergy} from './citlali-melt-energy.mjs'
 import {ENGINE_ACTORS, ENGINE_CARRIES, ENGINE_TRAVELERS, supportedEngineRoster} from './engine-catalog.mjs'
 
-export const TEAM_OPTIMIZER_BUILD='combat-audit-v2-ayaka-itto1-buffaudit1'
+export const TEAM_OPTIMIZER_BUILD='combat-audit-v2-ayaka-itto1-buffaudit1-role-tabs1'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const core = new URL('./', import.meta.url)
@@ -1298,6 +1299,7 @@ export async function runSearch(raw, deps={}) {
       label:x.rotation.label,kind:x.rotation.kind,steps:x.rotation.steps,instructions:x.rotation.instructions,
       body:x.rotation.body,source:x.rotation.source,id:x.rotation.id,baseId:x.rotation.baseId,members:x.rotation.members,
       dps:x.simulation.dps,cumulativePeak:x.simulation.cumulativePeak??null,duration:x.simulation.duration,sampleBurstVariants:x.simulation.sampleBurstVariants,
+      ...(role(x)==='other'?{...roleDetails(b.carry,x),memberDps:x.simulation.memberDps}:{}),
       difference:x.simulation.dps-winner.simulation.dps,
       peakDifference:peakScore(x)>=0&&peakScore(winner)>=0?peakScore(x)-peakScore(winner):null
     }))
@@ -1379,11 +1381,11 @@ export async function runSearch(raw, deps={}) {
   if(b.objective==='peak'&&prelim.some(x=>roleMean(x)>=0&&rolePeak(x)<0))warnings.push('Часть вариантов без пригодной кривой пика не участвует в рейтинге по пику.')
   if(noProfile.length) warnings.push('Для части отрядов пока нет модели или рабочей ротации.')
   if(!executable) warnings.push('Числового DPS нет: симулятор не подключён.')
-  if(!playing.length&&offRoleRoster.size)warnings.push('В проверенных ротациях другой герой наносит больше урона, чем выбранный ДД.')
+  if(!playing.length&&offRoleRoster.size){/* secondary availability is determined after independent confirmations */}
   else if(!playing.length&&missingRoleEvidence.size)warnings.push('Симулятор не подтвердил вклад каждого героя в урон.')
   else if(good.length&&!playing.length) warnings.push('Проверка финалистов не завершилась; предварительные числа скрыты.')
   if(!roster.teams.length) warnings.push('Нет подходящего полного состава из доступных персонажей.')
-  const results=b.limit===null?playing:[...playing,...noScore.values()].slice(0,b.limit)
+  const results=b.limit===null?playing:[...playing,...[...noScore.values()].filter(r=>role(r)!=='other')].slice(0,b.limit)
   const resultSignature=finalRotationIdentity
   const signatures=new Set(results.map(row=>resultSignature(row)))
   const additions=[]
@@ -1560,6 +1562,85 @@ export async function runSearch(raw, deps={}) {
     }
     results.sort(sortRows)
   }
+  // Independent other-carry lane: no displacement of primary finalists.
+  const secondaryConfirmed=[]
+  const secondarySweep={screened:0,confirmAttempts:0,resourceBlocked:0,loadouts:0,profiles:0,enumerationErrors:0}
+  if(executable&&fixedSeed&&strictFinalEvidence&&typeof sim.availableRotations==='function'){
+    const om=r=>secondaryEvidence(r,r?.simulation?.iterations,sweepContext,b.carry)?meanScore(r):-1
+    const op=r=>om(r)>=0?peakScore(r):-1
+    const attempted=new Map(confirmed.map(r=>[signature(r),r]))
+    const queues=secondaryCandidateQueues([...sweepScreenHistory,...rvMeasured,...supportMeasured,...weaponMeasured,...giftMeasured,...carryMeasured,...inactiveMeasured].filter(r=>secondaryEvidence(r,24,sweepContext,b.carry)),om,op)
+    const optional=async(row,p,n)=>{
+      try{return await simCall({row,p},n)}catch(e){
+        deps.signal?.throwIfAborted();if(e?.status!==503)throw e
+        secondarySweep.resourceBlocked++;return {...row,rotation:p,simulation:{supported:false,reasonCode:'secondary-resource-blocked'}}
+      }
+    }
+    for(const row of confirmed)if(secondaryEvidence(row,96,sweepContext,b.carry))secondaryConfirmed.push(row)
+    if(queues.length){
+      const checked=await track('confirmRetry',queues,fan,async qs=>{
+        const added=[]
+        for(let i=0;i<qs.length;i++){
+          for(const row of qs[i]){
+            if(!usesTravelerSignature(row.assignments))continue
+            const key=signature(row)
+            let r=attempted.get(key)
+            if(!r){
+              secondarySweep.confirmAttempts++
+              r=await optional({...row,simulation:undefined},row.rotation,96)
+              attempted.set(key,r)
+              if(secondaryEvidence(r,96,sweepContext,b.carry))added.push(r)
+            }
+            if((i===0?om(r):op(r))>=0||r.simulation?.reasonCode==='secondary-resource-blocked')break
+          }
+        }
+        return added
+      })
+      secondaryConfirmed.push(...checked.flat())
+    }
+    const protectedCitlali=new Set(secondaryConfirmed.filter(r=>citlaliMeltNeedsQ(b.inventory,r.members)&&(r.simulation.burstCasts?.Citlali??0)>=b.rounds-.001).map(rosterKey))
+    const eligible=r=>!!r&&usesTravelerSignature(r.assignments)&&(r.rotation?.kind==='custom'||!protectedCitlali.has(rosterKey(r))||(r.simulation?.burstCasts?.Citlali??0)>=b.rounds-.001)
+    const profilesFor=r=>{
+      const ps=sim.availableRotations(b.inventory,r.assignments,r.members)
+      const typed=b.customRotation&&sameRoster(b.customRotation.members,r.members)?customProfile(b.customRotation,ps.find(p=>p.id===b.customRotation.baseId),b.carry):null
+      return typed?[typed,...ps]:ps
+    }
+    const allConfirmed=[...confirmed,...secondaryConfirmed]
+    const plan=planFinalRotationSweep({confirmed:allConfirmed,screened:sweepScreenHistory,profilesFor,mean:om,peak:op,eligible,context:sweepContext})
+    Object.assign(secondarySweep,{loadouts:plan.stats.loadouts,profiles:plan.stats.profiles,enumerationErrors:plan.stats.enumerationErrors})
+    if(plan.requests.length){
+      const screens=await track('finalRotationScreen',plan.requests,fan,e=>optional({...e.anchor,simulation:undefined,rotation:e.p},e.p,24))
+      secondarySweep.screened+=screens.length
+      screens.forEach((r,i)=>{plan.requests[i].screen=r})
+    }
+    const groups=plan.groups.map(g=>finalConfirmQueues(g,{mean:om,peak:op,eligible,context:sweepContext})).filter(q=>q.some(a=>a.length))
+    if(groups.length){
+      const batches=await track('finalRotationConfirm',groups,fan,async qs=>{
+        const done=new Map(),added=[]
+        for(let i=0;i<qs.length;i++){
+          for(const e of qs[i]){
+            if(!done.has(e.key)){
+              secondarySweep.confirmAttempts++
+              const r=await optional({...e.screen,simulation:undefined},e.p,96);done.set(e.key,r)
+              if(secondaryEvidence(r,96,sweepContext,b.carry)&&eligible(r))added.push(r)
+            }
+            const r=done.get(e.key)
+            if(eligible(r)&&(i===0?om(r):op(r))>=0||r.simulation?.reasonCode==='secondary-resource-blocked')break
+          }
+        }
+        return added
+      })
+      secondaryConfirmed.push(...batches.flat())
+    }
+  }
+  const secondaryCitlaliProtected=new Set(secondaryConfirmed.filter(r=>secondaryEvidence(r,96,sweepContext,b.carry)&&citlaliMeltNeedsQ(b.inventory,r.members)&&citlaliTwice(r)).map(rosterKey))
+  const secondaryEligible=r=>citlaliCanRank(r)&&(r.rotation?.kind==='custom'||!secondaryCitlaliProtected.has(rosterKey(r))||citlaliTwice(r))
+  const otherCarryResults=secondaryRows(secondaryConfirmed,{carry:b.carry,context:sweepContext,mean:meanScore,peak:peakScore,objective:b.objective,eligible:secondaryEligible,alternatives:rotationAlternatives,limit:b.limit})
+  const otherRoster=new Set(otherCarryResults.map(rosterKey))
+  for(let i=results.length-1;i>=0;i--)if(role(results[i])!=='main'&&otherRoster.has(rosterKey(results[i])))results.splice(i,1)
+  if(!playing.length&&otherCarryResults.length)warnings.push('Выбранный герой не лидирует по личному урону. Подтверждённые отряды доступны во второй вкладке.')
+  else if(!playing.length&&offRoleRoster.size)warnings.push('В проверенных ротациях другой герой наносит больше урона, чем выбранный ДД.')
+  if(secondarySweep.resourceBlocked||secondarySweep.enumerationErrors)warnings.push('Часть заключительных проверок второй вкладки недоступна; сохранены только подтверждённые результаты.')
   if(finalRotationSweep.status==='partial')warnings.push('Заключительная проверка ротаций выполнена не полностью: сохранены подтверждённые результаты, часть проверок недоступна.')
   // Post-ranking reminder only: use full raw GOOD, including items excluded
   // from this search by the normal artifact-level floor.
@@ -1586,11 +1667,11 @@ export async function runSearch(raw, deps={}) {
     else if(row.members.includes(sim.requiredBurstActor))e.actors.add(sim.requiredBurstActor)
   }
   return {
-    results,additionalResults:additions,warnings:uniq(warnings),
+    results,additionalResults:additions,otherCarryResults,warnings:uniq(warnings),
     unavailableRosters:[
       ...noProfile.map(x=>({members:x.members,reason:'no-rotation'})),
       ...noGear.map(x=>({members:x.members,reason:'no-legal-gear'})),
-      ...perTeam.filter(x=>runnableWithGear.has(rosterKey(x.team))&&!verifiedRoster.has(rosterKey(x.team))).map(x=>{
+      ...perTeam.filter(x=>runnableWithGear.has(rosterKey(x.team))&&!verifiedRoster.has(rosterKey(x.team))&&!otherRoster.has(rosterKey(x.team))).map(x=>{
         const key=rosterKey(x.team), why=!executable?'engine-unavailable':
           !screenedByRoster.has(key)?'screen-failed':
           b.objective==='peak'&&confirmed.some(row=>rosterKey(row)===key&&roleMean(row)>=0)?'no-peak':
@@ -1603,10 +1684,10 @@ export async function runSearch(raw, deps={}) {
     ],
     meta:{rounds:b.rounds,objective:b.objective,artifactLevelFilter:b.artifactLevelFilter,
       ...(ENGINE_TRAVELERS.includes(b.carry)?{travelerTraining:{constellation:6,baseTalents:[9,9,9],unlockedElements:7,
-        storyRewards:['sumeru','skirk','true-moon'],signatureWeapon:travelerSignature?{key:travelerSignature[1].key,refinement:5,level:travelerSignature[1].level}:null}}:{}),searchContext:{mode:b.mode,locked:b.locked,excluded:b.excluded},deep:true,allEligibleTeams:true,finalistRuns:confirmed.length+sparseConfirmed+finalRotationSweep.confirmFailed,customIncluded:!!b.customRotation,customSimulated:confirmed.filter(x=>x.rotation.kind==='custom'&&score(x)>=0).length,targetMaxTeams:null,teamCandidates:roster.teams.length,teamsChecked:roster.teams.length,
+        storyRewards:['sumeru','skirk','true-moon'],signatureWeapon:travelerSignature?{key:travelerSignature[1].key,refinement:5,level:travelerSignature[1].level}:null}}:{}),searchContext:{mode:b.mode,locked:b.locked,excluded:b.excluded},deep:true,allEligibleTeams:true,finalistRuns:confirmed.length+sparseConfirmed+finalRotationSweep.confirmFailed+secondarySweep.confirmAttempts,customIncluded:!!b.customRotation,customSimulated:confirmed.filter(x=>x.rotation.kind==='custom'&&score(x)>=0).length,targetMaxTeams:null,teamCandidates:roster.teams.length,teamsChecked:roster.teams.length,
       gearCandidates:gearCount+rvPool.length+supportPool.length+weaponPool.length+giftPool.length+carryPool.length+inactivePool.length+sparseScreened,
-      screened:screen.length+rvMeasured.length+supportMeasured.length+weaponMeasured.length+giftMeasured.length+carryMeasured.length+inactiveMeasured.length+sparseScreened+finalRotationSweep.screened,rvCalibration,
-      finalRotationSweep,
+      screened:screen.length+rvMeasured.length+supportMeasured.length+weaponMeasured.length+giftMeasured.length+carryMeasured.length+inactiveMeasured.length+sparseScreened+finalRotationSweep.screened+secondarySweep.screened,rvCalibration,
+      finalRotationSweep,otherCarrySweep:secondarySweep,roleTabsVersion:1,
       carryDiversityRosters:new Set(carryPool.map(x=>rosterKey(x.row))).size,carryDiversityProposed:carryPool.length,
       carryDiversityScreened:carryMeasured.length,carryDiversityConfirmed:confirmed.filter(x=>x.gearSource==='carry-diversity'&&roleMean(x)>=0).length,
       carryDiversityMinimum:CARRY_DIVERSITY_MIN,carryDiversityFocus:CARRY_DIVERSITY_FOCUS,
@@ -1618,7 +1699,7 @@ export async function runSearch(raw, deps={}) {
       supportGiftScreened:giftMeasured.length,supportGiftConfirmed:confirmed.filter(x=>x.gearSource==='support-gift-neighbor'&&meanScore(x)>=0).length,
       supportWeaponScreened:weaponMeasured.length+sparseScreened,supportWeaponConfirmed:confirmed.filter(x=>['support-weapon-neighbor','mona-support-book-neighbor'].includes(x.gearSource)&&meanScore(x)>=0).length+sparseQualified,
       ...(sparseScreened?{sparseWeaponScreened:sparseScreened,sparseWeaponFinals:sparseConfirmed}:{}),
-      mainDpsRequired:true,offRoleRosters:[...offRoleRoster].filter(x=>!verifiedRoster.has(x)).length,unknownRoleRosters:[...missingRoleEvidence].filter(x=>!verifiedRoster.has(x)).length,
+      mainDpsRequired:true,otherCarryRosters:otherRoster.size,offRoleRosters:[...offRoleRoster].filter(x=>!verifiedRoster.has(x)).length,unknownRoleRosters:[...missingRoleEvidence].filter(x=>!verifiedRoster.has(x)).length,
       rvProposed:rvPool.length,rvSimulated:rvMeasured.filter(x=>score(x)>=0).length,rvRosterCap:16,verified:playing.length,approximate:true,
       freezable:b.freezable,targetLevel:b.targetLevel,targetResistance:b.targetResistance,seed:fixedSeed??null,nativeRoundProof:strictFinalEvidence,generatedScreened:screen.filter(x=>x.p.kind==='generated').length,
       curatedScreened:screen.filter(x=>x.p.kind==='curated'||Boolean(x.p.sourceProfile)).length,
@@ -1627,7 +1708,7 @@ export async function runSearch(raw, deps={}) {
       rostersConfirmed:playing.length,rostersConfirmedAttempted:new Set(confirmed.map(rosterKey)).size,
       teamsWithoutRunnableRotation:noProfile.length,teamsWithoutLegalGear:noGear.length,
       rostersWithoutResult:roster.teams.length-playing.length,rostersWithoutDps:roster.teams.length-playing.length,rostersSkippedBudget:0,
-      perRosterScreen,proposedTrials:proposedTrials+finalRotationSweep.screened,note:'Лучшие из проверенных вариантов. Все совместимые составы просмотрены; не все перестановки экипировки.'}
+      perRosterScreen,proposedTrials:proposedTrials+finalRotationSweep.screened+secondarySweep.screened,note:'Лучшие из проверенных вариантов. Все совместимые составы просмотрены; не все перестановки экипировки.'}
 
   }
 }
@@ -1694,7 +1775,7 @@ export function makeServer(options={}) {
         const modules=options.modules??await loadModules()
         const engineCarries=executable&&await modules.sim?.matchesEngineCatalog?.(executable)?ENGINE_CARRIES:[]
         const nativeRoundProof=await nativeRoundProofAvailable(modules.sim,executable)
-        return json(res,200,{available:true,simulationAvailable:!!executable,nativeRoundProof,detailDashboard:1,equippedComparison:true,peakObjective:true,customRotation:true,jobProgress:true,projectHistory:true,allEligibleTeams:true,characterOnlyExclusions:true,supportWeaponNeighbors:true,contextualSupportSets:true,artifactLevelFilter:true,mainDpsRequired:true,build:TEAM_OPTIMIZER_BUILD,historyRevision:cacheRevision,fullFrontend:!!frontend,
+        return json(res,200,{available:true,simulationAvailable:!!executable,nativeRoundProof,detailDashboard:1,equippedComparison:true,peakObjective:true,customRotation:true,jobProgress:true,projectHistory:true,allEligibleTeams:true,characterOnlyExclusions:true,supportWeaponNeighbors:true,contextualSupportSets:true,artifactLevelFilter:true,mainDpsRequired:true,otherCarryResults:true,build:TEAM_OPTIMIZER_BUILD,historyRevision:cacheRevision,fullFrontend:!!frontend,
           rvDpsCarries:engineCarries.length?engineCarries:RV_PROBE_CARRIES,supportedCarries:modules.teams.supportedCarries,conditionalCarryOptions:modules.teams.conditionalCarryOptions??{},
           engineCarries,engineActors:engineCarries.length?ENGINE_ACTORS:{},travelerForms:ENGINE_TRAVELERS})
       }

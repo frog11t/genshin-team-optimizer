@@ -2,6 +2,13 @@
 // Match dynamic UI sentences only; keep user data, numerical DPS and rotation DSL intact.
 (() => {
   const exact = {
+    'Выбранный герой лидирует': 'Selected character leads damage',
+    'Другой герой наносит больше урона': 'Other damage leader',
+    'Лидер урона:': 'Damage leader:',
+    'Выбранный герой:': 'Selected character:',
+    'Категории результатов': 'Result categories',
+    'Нет подтверждённых отрядов, где выбранный герой лидирует по урону.': 'No verified teams where the selected character leads damage.',
+    'Нет подтверждённых отрядов, где другой герой наносит больше урона.': 'No verified teams where another character deals more damage.',
     'Для персонажа нет назначенной экипировки.': 'No gear has been assigned to this character.',
     'сведения недоступны': 'Information unavailable',
     'не назначен': 'Unassigned',

@@ -5,6 +5,7 @@ import { mkdir, lstat, readdir, open, rename, unlink } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
+import {mainDpsStatus} from './main-dps-role.mjs'
 
 export const HISTORY_MAX_BYTES=8*1024*1024
 const MAX_SCOPES=128, MAX_TOTAL_BYTES=128*1024*1024
@@ -68,20 +69,28 @@ function validMeasured(s,strict){
   ['invalid_marker_trials','missing_evidence_trials','incomplete_marker_trials','no_successful_combat_trials'].every(k=>p.failures?.[k]===0)&&
   Array.isArray(p.rounds)&&p.rounds.length===s.rounds&&p.rounds.every((r,i)=>r?.index===i&&r.markerTrials===96&&r.combatTrials===96)
 }
-function validResult(row,strict,settings){
+function validResult(row,strict,settings,expectedRole){
  if(!plain(row)||!Array.isArray(row.members)||row.members.length!==4)return false
  const keys=row.members.map(x=>typeof x==='string'?x:x?.key)
  if(!keys.every(ownKey)||new Set(keys).size!==4||keys[0]!==settings.carry||
     settings.locked.some(k=>!keys.includes(k))||settings.excluded.some(k=>keys.includes(k))||
     !validMeasured(row.simulation,strict)||!conditionsMatch(row.simulation,settings))return false
+ if(expectedRole){
+  if(row.simulation.method!=='gcsim'||mainDpsStatus(settings.carry,keys,row.simulation)!==expectedRole)return false
+  if(expectedRole==='other'){
+   const d=row.simulation.memberDps, highest=Math.max(...keys.map(k=>d[k]))
+   if(row.rankedCarryRole!=='other'||!keys.includes(row.highestDpsCharacter)||d[row.highestDpsCharacter]!==highest||
+      row.highestCharacterDps!==highest||row.selectedCharacterDps!==d[settings.carry])return false
+  }
+ }
  if(row.metricLeaders!==undefined){
   if(!plain(row.metricLeaders)||Object.keys(row.metricLeaders).some(k=>!['average','peak'].includes(k)))return false
-  if(Object.values(row.metricLeaders).some(v=>!plain(v)||v.metricLeaders!==undefined||!validResult(v,strict,settings)||
+  if(Object.values(row.metricLeaders).some(v=>!plain(v)||v.metricLeaders!==undefined||!validResult(v,strict,settings,expectedRole)||
      v.members.some(x=>!keys.includes(typeof x==='string'?x:x?.key))))return false
  }
  if(row.simplerRotation?.simulation?.supported===true&&Number.isFinite(row.simplerRotation.simulation.dps)&&row.simplerRotation.simulation.dps>0){
   const s=row.simplerRotation.simulation
-  if(!validMeasured(s,strict)||s.seed!==row.simulation.seed||s.rounds!==row.simulation.rounds||
+  if(expectedRole&&mainDpsStatus(settings.carry,keys,s)!==expectedRole||!validMeasured(s,strict)||s.seed!==row.simulation.seed||s.rounds!==row.simulation.rounds||
      s.targetLevel!==row.simulation.targetLevel||s.targetResistance!==row.simulation.targetResistance)return false
  }
  return true
@@ -95,16 +104,21 @@ function validateSnapshot(scope,data){
   const [build,settings,out,pins]=row
   if(typeof build!=='string'||!buildRE.test(build)||!validSettings(settings)||!plain(out)||
      !plain(out.meta)||typeof out.meta.nativeRoundProof!=='boolean'||
-     !Array.isArray(out.results)||out.results.length<1||out.results.length>5||
+     !Array.isArray(out.results)||out.results.length>5||
+     out.otherCarryResults!==undefined&&(!Array.isArray(out.otherCarryResults)||out.otherCarryResults.length>10)||
+     out.results.length+(out.additionalResults?.length??0)+(out.otherCarryResults?.length??0)<1||
      out.additionalResults!==undefined&&(!Array.isArray(out.additionalResults)||out.additionalResults.length>5)||
      !(pins===null||Array.isArray(pins)&&pins.length===3&&pins.every(x=>x===''||ownKey(x))))reject()
   const strict=out.meta.nativeRoundProof
+  const roleTabs=out.meta.roleTabsVersion===1||Array.isArray(out.otherCarryResults)||build.split('|')[0].endsWith('-role-tabs1')
+  if(roleTabs&&(!Array.isArray(out.otherCarryResults)||out.otherCarryResults.length&&!strict))reject()
   const context=out.meta.searchContext
   if(strict!==build.endsWith(strictSuffix)||out.meta.objective!==settings.objective||!conditionsMatch(out.meta,settings)||
     out.meta.freezable!==(settings.freezable??true)||context?.mode!==settings.mode||
     !sameKeys(context.locked,settings.locked)||!sameKeys(context.excluded,settings.excluded)||
     out.meta.artifactLevelFilter!==undefined&&out.meta.artifactLevelFilter!==(settings.artifactLevelFilter??true)||
-    [...out.results,...(out.additionalResults??[])].some(x=>!validResult(x,strict,settings)))reject()
+    [...out.results,...(out.additionalResults??[])].some(x=>!validResult(x,strict,settings,roleTabs&&strict?'main':undefined))||
+    (out.otherCarryResults??[]).some(x=>!validResult(x,true,settings,'other')))reject()
   const key=rowKey(row)
   if(seen.has(key))reject()
   seen.add(key)

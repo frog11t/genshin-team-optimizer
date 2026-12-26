@@ -1,3 +1,10 @@
+import {yaeRoleRows} from './sourced-yae-role-20261226.mjs'
+import {emilieRoleRows} from './sourced-emilie-role-20261226.mjs'
+import {kleeRoleRows} from './sourced-klee-role-20261226.mjs'
+import {tighnariRoleRows} from './sourced-tighnari-role-20261226.mjs'
+import {keqingRoleRows} from './sourced-keqing-role-20261226.mjs'
+import {mizukiRoleRows} from './sourced-mizuki-role-20261226.mjs'
+import {mizukiVodyanitsaRows} from './sourced-mizuki-vodyanitsa-20261226.mjs'
 import {lowCoverageRows} from './sourced-low-coverage-20261226.mjs'
 import {crossCharacterRows,neferValeriyRows,lanYanRows} from './sourced-cross-character-20261226.mjs'
 import {ganyuShieldMeltRows} from './sourced-ganyu-shield-melt.mjs'
@@ -17,6 +24,9 @@ import {zibaiAinoSourceRows} from './zibai-aino-composer.mjs'
 // Normalized action facts from credited, native-checked scenarios. No author gear/stat templates.
 export const nativeCarryModels = ["Aino","Albedo","Alhaitham","Aloy","Alyosha","Amber","Anastasya","AratakiItto","Arlecchino","Baizhu","Barbara","Beidou","Bennett","Candace","Charlotte","Chasca","Chevreuse","Chiori","Chongyun","Citlali","Clorinde","Collei","Columbina","Cyno","Dahlia","Dehya","Diluc","Diona","Dori","Durin","Emilie","Escoffier","Eula","Faruzan","Fischl","Flins","Freminet","Furina","Gaming","Ganyu","Gorou","HuTao","Iansan","Ifa","Illuga","Ineffa","Jahoda","Jean","Kachina","KaedeharaKazuha","Kaeya","KamisatoAyaka","KamisatoAyato","Kaveh","Keqing","Kinich","Kirara","Klee","KujouSara","KukiShinobu","LanYan","Lauma","Layla","Linnea","Lisa","Lohen","Lynette","Lyney","Mavuika","Mika","Mitya","Mona","Mualani","Nahida","Navia","Nefer","Neuvillette","Nicole","Nilou","Ningguang","Noelle","Odette","Ororon","Prune","Qiqi","RaidenShogun","Razor","Rosaria","Sandrone","SangonomiyaKokomi","Sayu","Sethos","Shenhe","ShikanoinHeizou","Sigewinne","Skirk","Sucrose","Tartaglia","Thoma","Tighnari","TravelerAnemo","TravelerCryo","TravelerDendro","TravelerElectro","TravelerGeo","TravelerHydro","TravelerPyro","Valeriy","Varesa","Varka","Venti","Vesna","Vodyanitsa","Wanderer","Wriothesley","Xiangling","Xianyun","Xiao","Xilonen","Xingqiu","Xinyan","YaeMiko","Yanfei","Yaoyao","Yelan","Yoimiya","YumemizukiMizuki","YunJin","Zhongli","Zibai"];
 export const sourceRows = [
+...yaeRoleRows,
+...emilieRoleRows,
+...kleeRoleRows,
 ...linneaGeoTravelerRows,
 ...furinaC6SourceRows,
 ...furinaCandaceStudyRows,
@@ -448,4 +458,8 @@ export const sourceRows = [
 ...neferValeriyRows,
 ...lanYanRows,
 ...lowCoverageRows,
+...mizukiVodyanitsaRows,
+...tighnariRoleRows,
+...keqingRoleRows,
+...mizukiRoleRows,
 ];

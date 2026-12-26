@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.5-beta
+- Separate teams where another character leads personal DPS; preserve independent average/peak rankings and history.
+- Added 28 unique source-backed rotation profiles, including Mizuki/Vodyanitsa; tightened native result validation.
+
 ## v0.1.4-beta
 - Added 49 source-backed rotations across 46 teams; expanded support for Durin, Albedo, and Lan Yan C6.
 - Fixed 39 groups of simulation bugs affecting buffs, reactions, energy and damage.

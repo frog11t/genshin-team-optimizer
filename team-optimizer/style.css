@@ -421,3 +421,15 @@ input[type=number]{width:100%;padding:9px;border:1px solid #50636e;border-radius
 .language-toggle{flex:0 0 auto;min-width:46px;min-height:38px;padding:5px 9px;font-size:.88rem;letter-spacing:.035em;font-weight:750;background:#20383e;border-color:#709a91;color:#c2f2dd}
 .language-toggle:hover{border-color:#a0e7c6}
 @media(max-width:420px){.hero{gap:8px}.language-toggle{min-width:42px;min-height:36px;padding-inline:7px}}
+
+/* Independent native damage-leader result lanes. */
+.result-role-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:8px 0}
+.result-role-button{min-width:0;padding:8px 11px;display:flex;align-items:center;justify-content:space-between;gap:7px;text-align:left;background:#192a31;border-color:#435963;color:#c4d5d5;font-size:.9rem;font-weight:650}
+.result-role-button[aria-selected=true]{background:#28433f;color:#c8f7df;border-color:#75aaa0}
+.result-role-button:focus-visible{outline:2px solid #a9e9d0;outline-offset:2px}
+.result-role-count{flex:0 0 auto;background:#111e25;border-radius:12px;padding:2px 7px;font-size:.8rem;font-variant-numeric:tabular-nums}
+.other-damage-leader{display:flex;flex-wrap:wrap;gap:5px 15px;flex-basis:100%;font-size:.82rem;color:#b3c9cd}
+.other-damage-leader-line{display:inline-flex;align-items:baseline;gap:5px}
+.other-damage-leader-line strong{color:#c2ecd6}
+.role-empty{padding:8px 12px}
+@media(max-width:600px){.result-role-button{font-size:.8rem;padding:7px 8px}.other-damage-leader{gap:3px 10px}.result-role-tabs{gap:5px}}

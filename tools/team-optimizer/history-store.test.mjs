@@ -142,3 +142,36 @@ test('HTTP requires current revision, local origin, valid JSON; static route can
  assert.equal((await fetch(base+'/optimizer-history/'+A+'.json')).status,404)
  assert.equal((await fetch(base+route,{headers:{...h,'X-Optimizer-History-Revision':'f'.repeat(64)}})).status,409)
 })
+
+const currentBuild='combat-audit-v2-ayaka-itto1-buffaudit1-role-tabs1|code:'+'c'.repeat(64)+'|native-round-proof-v1'
+function roleRow(role='other',dps=35000){
+ const a=row({strict:true,score:dps});a[0]=currentBuild
+ const out=a[2],r=out.results[0];out.meta.roleTabsVersion=1;out.otherCarryResults=[]
+ r.simulation.method='gcsim'
+ r.simulation.memberDps=Object.fromEntries(names.map((k,i)=>[k,dps*(i===0?(role==='main'?.7:.1):i===1?(role==='other'?.7:.1):.1)]))
+ if(role==='other'){
+  Object.assign(r,{rankedCarryRole:'other',highestDpsCharacter:names[1],selectedCharacterDps:dps*.1,highestCharacterDps:dps*.7})
+  out.results=[];out.otherCarryResults=[r]
+ }
+ return a
+}
+test('strict secondary-only history overwrites exact scope; wrong role or proof rejected',async t=>{
+ const {store,dir}=await fixture(t)
+ await store.put(A,snapshot(A,[roleRow('other',42000)]))
+ await store.put(A,snapshot(A,[roleRow('other',45000)]))
+ assert.equal((await store.read(A)).rows[0][2].otherCarryResults[0].simulation.dps,45000)
+ assert.deepEqual(await readdir(dir),[A+'.json'])
+ for(const mutate of [r=>r.simulation.method='estimate',r=>delete r.simulation.memberDps.Bennett,r=>r.highestDpsCharacter=names[0],r=>r.simulation.roundProof.complete=false]){
+  const a=roleRow();mutate(a[2].otherCarryResults[0]);await assert.rejects(()=>store.put(A,snapshot(A,[a])),{status:400})
+ }
+})
+test('current build strict primary history rejects missing role evidence; legacy old build preserved',async t=>{
+ const {store}=await fixture(t)
+ await store.put(A,snapshot(A,[row({strict:true})]))
+ const a=roleRow('main');await store.put(B,snapshot(B,[a]))
+ assert.equal((await store.read(A)).rows.length,1)
+ delete a[2].results[0].simulation.memberDps
+ await assert.rejects(()=>store.put(B,snapshot(B,[a])),{status:400})
+ const b=roleRow('main');delete b[2].otherCarryResults;delete b[2].meta.roleTabsVersion
+ await assert.rejects(()=>store.put(B,snapshot(B,[b])),{status:400})
+})
