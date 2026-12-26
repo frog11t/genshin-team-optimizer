@@ -173,6 +173,7 @@
   const patterns = [
     [/^Коломбина: до (\d+) окон лунной бутонизации$/, 'Columbina: up to $1 Lunar-Bloom windows'],
     [/^Симуляция недоступна: Не выполнена обязательная ульта: (.+)\.$/, 'Simulation unavailable: a required Elemental Burst was not cast: $1.'],
+    [/^Симуляция недоступна: Ожидание энергии задержало обязательную ульту: (.+)\.$/, 'Simulation unavailable: waiting for Energy delayed a required Elemental Burst: $1.'],
     [/^Симуляция недоступна: (.+)$/s, 'Simulation unavailable: $1'],
     [new RegExp('^Личный DPS: '+n+' · ульт за ([0-9]+) круг\\(а\\): '+n+'$'), 'Personal DPS: $1 · Bursts per $2 cycles: $3'],
     [new RegExp('^Личный DPS: '+n+'$'), 'Personal DPS: $1'],

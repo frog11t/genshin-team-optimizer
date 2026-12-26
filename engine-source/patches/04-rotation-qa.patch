@@ -1,0 +1,808 @@
+diff --git a/internal/characters/chasca/burst.go b/internal/characters/chasca/burst.go
+--- a/internal/characters/chasca/burst.go
++++ b/internal/characters/chasca/burst.go
+@@ -56,7 +56,7 @@
+ 	c.Core.QueueAttack(
+ 		ai,
+ 		ap,
+-		burstHitmark,
++		0,
+ 		burstHitmark,
+ 	)
+ 
+@@ -85,11 +85,12 @@
+ 			ai.Abil = "Soulseeker Shell"
+ 			ai.Mult = burstSoulseeker[c.TalentLvlBurst()]
+ 			ai.Element = attributes.Anemo
++			c4cb = nil
+ 		}
+ 		target := enemies[i%len(enemies)]
+ 		c.Core.QueueAttack(ai,
+ 			combat.NewSingleTargetHit(target.Key()),
+-			burstSecondaryHitmark[i],
++			0,
+ 			burstSecondaryHitmark[i], c4cb)
+ 	}
+ 
+diff --git a/internal/characters/eula/asc.go b/internal/characters/eula/asc.go
+--- a/internal/characters/eula/asc.go
++++ b/internal/characters/eula/asc.go
+@@ -47,11 +47,8 @@
+ 		return
+ 	}
+ 
+-	if c.grimheartStacks < 2 {
+-		c.grimheartStacks++
+-	}
+-	c.Core.Log.NewEvent("eula: grimheart stack", glog.LogCharacterEvent, c.Index()).
+-		Write("current count", c.grimheartStacks)
++	// A4 grants the same timed Grimheart stack as a press Skill.
++	c.addGrimheartStack()
+ 
+ 	c.ResetActionCooldown(action.ActionSkill)
+ 	c.Core.Log.NewEvent("eula a4 reset skill cd", glog.LogCharacterEvent, c.Index())
+diff --git a/internal/characters/eula/skill.go b/internal/characters/eula/skill.go
+--- a/internal/characters/eula/skill.go
++++ b/internal/characters/eula/skill.go
+@@ -186,12 +186,12 @@
+ 				return
+ 			}
+ 			e.AddResistMod(info.ResistMod{
+-				Base:  modifier.NewBaseWithHitlag("eula-icewhirl-shred-cryo", 7*v*60),
++				Base:  modifier.NewBaseWithHitlag("eula-icewhirl-shred-cryo", 7*60),
+ 				Ele:   attributes.Cryo,
+ 				Value: -resRed[lvl],
+ 			})
+ 			e.AddResistMod(info.ResistMod{
+-				Base:  modifier.NewBaseWithHitlag("eula-icewhirl-shred-phys", 7*v*60),
++				Base:  modifier.NewBaseWithHitlag("eula-icewhirl-shred-phys", 7*60),
+ 				Ele:   attributes.Physical,
+ 				Value: -resRed[lvl],
+ 			})
+diff --git a/internal/characters/ganyu/burst.go b/internal/characters/ganyu/burst.go
+--- a/internal/characters/ganyu/burst.go
++++ b/internal/characters/ganyu/burst.go
+@@ -43,6 +43,11 @@
+ 
+ 	c.Core.Status.Add("ganyuburst", 15*60+burstStart)
+ 
++	// A new Celestial Shower replaces the existing field when it appears.
++	// Older scheduled icicle ticks must not continue through the new field.
++	castFrame := c.Core.F
++	c.Core.Tasks.Add(func() { c.activeBurstFrame = castFrame }, burstStart)
++
+ 	burstArea := combat.NewCircleHitOnTarget(c.Core.Combat.Player(), nil, 10)
+ 	// a4 related
+ 	m := make([]float64, attributes.EndStatType)
+@@ -51,6 +56,9 @@
+ 	for i := 0; i < 15*60; i += 18 {
+ 		// c4 related
+ 		c.Core.Tasks.Add(func() {
++			if c.activeBurstFrame != castFrame {
++				return
++			}
+ 			// burst tick
+ 			enemy := c.Core.Combat.RandomEnemyWithinArea(
+ 				burstArea,
+diff --git a/internal/characters/ganyu/ganyu.go b/internal/characters/ganyu/ganyu.go
+--- a/internal/characters/ganyu/ganyu.go
++++ b/internal/characters/ganyu/ganyu.go
+@@ -16,7 +16,8 @@
+ 
+ type char struct {
+ 	*tmpl.Character
+-	a1Expiry int
++	a1Expiry         int
++	activeBurstFrame int
+ }
+ 
+ func NewChar(s *core.Core, w *character.CharWrapper, _ info.CharacterProfile) error {
+diff --git a/internal/characters/itto/attack.go b/internal/characters/itto/attack.go
+--- a/internal/characters/itto/attack.go
++++ b/internal/characters/itto/attack.go
+@@ -111,24 +111,39 @@
+ 			attackHitboxes[attackIndex][c.NormalCounter][1],
+ 		)
+ 	}
+-	// TODO: hitmark is not getting adjusted for atk speed
+-	c.Core.QueueAttack(ai, ap, attackHitmarks[c.NormalCounter], attackHitmarks[c.NormalCounter])
+-
+-	// TODO: assume NAs always hit. since it is not possible to know if the next CA is CA0 or CA1/CAF when deciding what CA frames to return.
+-	// Add superlative strength stacks on damage
++	// Add stacks once per actual attack connecting with an enemy.
++	// A missed attack must not unlock a Kesagiri slash.
+ 	n := c.NormalCounter
++	gain, source := 0, "attack"
+ 	switch n {
+ 	case 1:
+-		c.addStrStack("attack", 1)
++		gain = 1
+ 	case 3:
+-		c.addStrStack("attack", 2)
++		gain = 2
++	case 0, 2:
++		if c.StatModIsActive(burstBuffKey) {
++			gain, source = 1, "q-attack"
++		}
+ 	}
+-	if c.StatModIsActive(burstBuffKey) && (n == 0 || n == 2) {
+-		c.addStrStack("q-attack", 1)
++	gained := false
++	cb := func(a info.AttackCB) {
++		if gained || gain == 0 || a.Target.Type() != info.TargettableEnemy {
++			return
++		}
++		gained = true
++		c.addStrStack(source, gain)
+ 	}
++	// TODO: hitmark is not getting adjusted for atk speed
++	c.Core.QueueAttack(ai, ap, attackHitmarks[n], attackHitmarks[n], cb)
+ 
+-	// handle NX -> CA0/CA1/CAF frames
++	// The animation length is chosen optimistically as before; the next
++	// action's actual cancel frames are selected after the hit callback,
++	// based on the real stack count (including the missed-hit case).
+ 	state := c.attackState()
++	if gain > 0 {
++		state = attack1PlusStacks
++	}
++	atkspd := c.Stat(attributes.AtkSpd)
+ 
+ 	defer func() {
+ 		c.AdvanceNormalIndex()
+@@ -136,7 +151,9 @@
+ 	}()
+ 
+ 	return action.Info{
+-		Frames:          frames.NewAttackFunc(c.Character, attackFrames[state]),
++		Frames: func(next action.Action) int {
++			return frames.AtkSpdAdjust(attackFrames[c.attackState()][n][next], atkspd)
++		},
+ 		AnimationLength: attackFrames[state][c.NormalCounter][action.InvalidAction],
+ 		CanQueueAfter:   attackHitmarks[c.NormalCounter],
+ 		State:           action.NormalAttackState,
+diff --git a/internal/characters/itto/itto.go b/internal/characters/itto/itto.go
+--- a/internal/characters/itto/itto.go
++++ b/internal/characters/itto/itto.go
+@@ -23,6 +23,7 @@
+ type char struct {
+ 	*tmpl.Character
+ 	savedNormalCounter int
++	sssGeneration      int
+ 	slashState         SlashType
+ 	a1Stacks           int
+ 	stacksConsumed     int
+@@ -131,6 +132,20 @@
+ 	}
+ 	c.Tags[strStackKey] = v
+ 
++	// Gaining stacks refreshes the 60-second lifetime, including gains
++	// while capped. Losing a stack doesn't refresh the lifetime.
++	if inc > 0 {
++		c.sssGeneration++
++		generation := c.sssGeneration
++		c.Core.Tasks.Add(func() {
++			if generation != c.sssGeneration || c.Tags[strStackKey] == 0 {
++				return
++			}
++			c.Tags[strStackKey] = 0
++			c.Core.Log.NewEvent("itto SSS stacks expired", glog.LogCharacterEvent, c.Index())
++		}, 60*60)
++	}
++
+ 	c.Core.Log.NewEvent(fmt.Sprintf("itto %v SSS stacks from %v", s, src), glog.LogCharacterEvent, c.Index()).
+ 		Write("old_stacks", old).
+ 		Write("inc", inc).
+diff --git a/internal/characters/itto/skill.go b/internal/characters/itto/skill.go
+--- a/internal/characters/itto/skill.go
++++ b/internal/characters/itto/skill.go
+@@ -91,6 +91,12 @@
+ 		}
+ 		done = true
+ 
++		if a.Target.Type() != info.TargettableEnemy {
++			done = false
++			return
++		}
++		c.addStrStack("ushi-dmg", 1)
++
+ 		// spawn ushi. on-field for 6s
+ 		c.Core.Constructs.New(c.newUshi(6*60, ushiDir, ushiPos), true)
+ 
+@@ -107,8 +113,6 @@
+ 		}
+ 	}
+ 
+-	// Assume that Ushi always hits for a stack
+-	c.Core.Tasks.Add(func() { c.addStrStack("ushi-dmg", 1) }, skillRelease+travel)
+ 	c.Core.QueueAttack(
+ 		ai,
+ 		combat.NewCircleHitOnTarget(c.Core.Combat.PrimaryTarget(), nil, 3.5),
+diff --git a/internal/characters/linnea/config.yml b/internal/characters/linnea/config.yml
+--- a/internal/characters/linnea/config.yml
++++ b/internal/characters/linnea/config.yml
+@@ -17,10 +17,10 @@
+   - skillHeavy: skill(Lumi Heavy Overdrive Hammer DMG)
+   - skillMillion: skill(Lumi Million Ton Crush DMG)
+ 
+-  - burstInitialFlat: burst(Initial Healing Amount)
+-  - burstInitialDef: burst(Initial Healing Amount|1)
+-  - burstTickFlat: burst(Continuous Healing)
+-  - burstTickDef: burst(Continuous Healing|1)
++  - burstInitialDef: burst(Initial Healing Amount)
++  - burstInitialFlat: burst(Initial Healing Amount|1)
++  - burstTickDef: burst(Continuous Healing)
++  - burstTickFlat: burst(Continuous Healing|1)
+ 
+ docs:
+   frames:
+diff --git a/internal/characters/linnea/cons.go b/internal/characters/linnea/cons.go
+--- a/internal/characters/linnea/cons.go
++++ b/internal/characters/linnea/cons.go
+@@ -33,7 +33,7 @@
+ 		c.AddStatus(c1Key, 10*60, true)
+ 		stacks := c.c6C1Stacks()
+ 		c.c1Stacks = min(c.c1Stacks+stacks, 18)
+-	}, c1Key)
++	}, c1Key+"-grant")
+ 
+ 	applyStacks := func(atk *info.AttackEvent) {
+ 		if c.c1Stacks <= 0 {
+@@ -89,26 +89,23 @@
+ 
+ 	c.Core.Events.Subscribe(event.OnEnemyHit, func(args ...any) {
+ 		atk := args[1].(*info.AttackEvent)
+-		if atk.Info.AttackTag != attacks.AttackTagDirectLunarCrystallize {
+-			return
+-		}
+-		applyStacks(atk)
+-		consumeStacks(atk)
+-	}, c1Key)
++		switch atk.Info.AttackTag {
++		case attacks.AttackTagDirectLunarCrystallize:
++			applyStacks(atk)
++			consumeStacks(atk)
++		case attacks.AttackTagReactionLunarCrystallize:
++			// The aggregate reaction hit arrives separately from the per-contributor
++			// calculations below. Spend once on the actual hit, not per contributor.
++			consumeStacks(atk)
++		}
++	}, c1Key+"-hit")
+ 	c.Core.Events.Subscribe(event.OnSpecialReactionAttack, func(args ...any) {
+ 		atk := args[1].(*info.AttackEvent)
+ 		if atk.Info.AttackTag != attacks.AttackTagReactionLunarCrystallize {
+ 			return
+ 		}
+ 		applyStacks(atk)
+-	}, c1Key)
+-	c.Core.Events.Subscribe(event.OnMoondriftHarmony, func(args ...any) {
+-		atk := args[1].(*info.AttackEvent)
+-		if atk.Info.AttackTag != attacks.AttackTagReactionLunarCrystallize {
+-			return
+-		}
+-		consumeStacks(atk)
+-	}, c1Key)
++	}, c1Key+"-contribution")
+ }
+ 
+ func (c *char) c1OnSkill() {
+@@ -119,7 +116,7 @@
+ 		c.c1Stacks = 0
+ 	}
+ 	c.AddStatus(c1Key, 10*60, true)
+-	c.c1Stacks = min(c.c1Stacks+6, 18)
++	c.c1Stacks = min(c.c1Stacks+c.c6C1Stacks(), 18)
+ }
+ 
+ func (c *char) c2Init() {
+diff --git a/internal/characters/linnea/zz_linnea.dm.go b/internal/characters/linnea/zz_linnea.dm.go
+--- a/internal/characters/linnea/zz_linnea.dm.go
++++ b/internal/characters/linnea/zz_linnea.dm.go
+@@ -232,7 +232,7 @@
+ 		9.5,
+ 	}
+ 	// burst: MemoSurvivalGuideInExtremeConditions - Initial Healing Amount: {1} DEF+{0}
+-	burstInitialFlat = []float64{
++	burstInitialDef = []float64{
+ 		1.6,
+ 		1.72,
+ 		1.84,
+@@ -250,7 +250,7 @@
+ 		3.8,
+ 	}
+ 	// burst: MemoSurvivalGuideInExtremeConditions - Initial Healing Amount: {1} DEF+{0}
+-	burstInitialDef = []float64{
++	burstInitialFlat = []float64{
+ 		770.3755,
+ 		847.42377,
+ 		930.8927,
+@@ -268,7 +268,7 @@
+ 		2433.3337,
+ 	}
+ 	// burst: MemoSurvivalGuideInExtremeConditions - Continuous Healing: {3} DEF+{2}
+-	burstTickFlat = []float64{
++	burstTickDef = []float64{
+ 		0.32,
+ 		0.344,
+ 		0.368,
+@@ -286,7 +286,7 @@
+ 		0.76,
+ 	}
+ 	// burst: MemoSurvivalGuideInExtremeConditions - Continuous Healing: {3} DEF+{2}
+-	burstTickDef = []float64{
++	burstTickFlat = []float64{
+ 		154.0751,
+ 		169.48476,
+ 		186.17854,
+diff --git a/internal/characters/lohen/lohen.go b/internal/characters/lohen/lohen.go
+--- a/internal/characters/lohen/lohen.go
++++ b/internal/characters/lohen/lohen.go
+@@ -29,6 +29,7 @@
+ 
+ type char struct {
+ 	*tmpl.Character
++	masterSrc int // generation ID for natural expiry checks
+ 	joy       float64
+ 	will      float64
+ 	raidCount int
+@@ -128,7 +129,7 @@
+ 		if prev != c.Index() || !c.inMasterstroke() {
+ 			return
+ 		}
+-		c.DeleteStatus(masterKey)
++		c.endMasterstroke()
+ 		c.Core.Log.NewEvent("masterstroke ends (swapped out)", glog.LogCharacterEvent, c.Index())
+ 	}, keys.Lohen.String()+"-exit")
+ }
+diff --git a/internal/characters/lohen/skill.go b/internal/characters/lohen/skill.go
+--- a/internal/characters/lohen/skill.go
++++ b/internal/characters/lohen/skill.go
+@@ -63,8 +63,12 @@
+ 
+ func (c *char) enterMasterstroke() {
+ 	c.AddStatus(masterKey, masterDur, false)
++	c.masterSrc++
+ 	c.joy = 0
++	c.will = 0
++	c.DeleteStatus(c6ExtendKey)
+ 	c.raidCount = 0
++	c.scheduleMasterstrokeExpiry(c.masterSrc, masterDur)
+ 	c.raidMax = 3
+ 	if c.Base.Cons >= 6 {
+ 		c.raidMax += 2
+@@ -73,6 +77,31 @@
+ 	c.c4OnEnter()
+ 	c.Core.Log.NewEvent("enter masterstroke", glog.LogCharacterEvent, c.Index()).
+ 		Write("will", c.will)
++}
++
++// End only the current Masterstroke; resources and the queued C6 extension
++// belong to that stance. A stance's old timer must not end a later stance.
++func (c *char) endMasterstroke() {
++	c.masterSrc++
++	c.DeleteStatus(masterKey)
++	c.DeleteStatus(c6ExtendKey)
++	c.joy = 0
++	c.will = 0
++	c.raidCount = 0
++}
++
++func (c *char) scheduleMasterstrokeExpiry(src, delay int) {
++	c.Core.Tasks.Add(func() {
++		if c.masterSrc != src {
++			return
++		}
++		// Burst and C6 may extend the status after its original end frame.
++		if remaining := c.StatusDuration(masterKey); remaining > 0 {
++			c.scheduleMasterstrokeExpiry(src, remaining)
++			return
++		}
++		c.endMasterstroke()
++	}, delay)
+ }
+ 
+ // interestOnSkill: "Joy of Interest" passive, +1 Unforeseen Strike level for 9s (+6s when another party
+diff --git a/internal/characters/lyney/cons.go b/internal/characters/lyney/cons.go
+--- a/internal/characters/lyney/cons.go
++++ b/internal/characters/lyney/cons.go
+@@ -56,6 +56,16 @@
+ 	if c.Base.Cons < 2 {
+ 		return
+ 	}
++
++	// The initial active character does not receive a swap event.
++	c.Core.Events.Subscribe(event.OnInitialize, func(_ ...any) {
++		if c.Core.Player.Active() == c.Index() {
++			c.c2Src = c.Core.F
++			c.QueueCharTask(c.c2StackCheck(c.c2Src), c2Interval)
++		} else {
++			c.c2Stacks = 0
++		}
++	}, "lyney-c2-initial")
+ 
+ 	// listen for swap to clear/apply C2
+ 	c.Core.Events.Subscribe(event.OnCharacterSwap, func(args ...any) {
+@@ -118,6 +128,9 @@
+ 		return nil
+ 	}
+ 	return func(a info.AttackCB) {
++		if a.AttackEvent.Info.Element != attributes.Pyro || a.AttackEvent.Info.AttackTag != attacks.AttackTagExtra {
++			return
++		}
+ 		e, ok := a.Target.(*enemy.Enemy)
+ 		if !ok {
+ 			return
+diff --git a/internal/characters/lyney/lyney.go b/internal/characters/lyney/lyney.go
+--- a/internal/characters/lyney/lyney.go
++++ b/internal/characters/lyney/lyney.go
+@@ -31,16 +31,8 @@
+ 	c.NormalCon = 3
+ 	c.HasArkhe = true
+ 
+-	c2Stacks, ok := p.Params["c2_stacks"]
+-	if !ok {
+-		c.c2Stacks = 0
+-	}
+-	if c2Stacks < 0 {
+-		c.c2Stacks = 0
+-	}
+-	if c2Stacks > 3 {
+-		c.c2Stacks = 3
+-	}
++	c.c2Src = -1
++	c.c2Stacks = min(max(p.Params["c2_stacks"], 0), 3)
+ 
+ 	pyrotechnicTravel, ok := p.Params["pyrotechnic_travel"]
+ 	if ok {
+diff --git a/internal/characters/tartaglia/riptide.go b/internal/characters/tartaglia/riptide.go
+--- a/internal/characters/tartaglia/riptide.go
++++ b/internal/characters/tartaglia/riptide.go
+@@ -39,7 +39,7 @@
+ 
+ func (c *char) applyRiptide(src string, t *enemy.Enemy) {
+ 	if c.Base.Cons >= 4 && !t.StatusIsActive(riptideKey) {
+-		c.c4Src = c.Core.F
++		t.SetTag(riptideC4SrcKey, c.Core.F)
+ 		t.QueueEnemyTask(c.rtC4Tick(c.Core.F, t), 60*3.9)
+ 	}
+ 
+@@ -57,10 +57,10 @@
+ // this constellation effect is not subject to ICD.
+ func (c *char) rtC4Tick(src int, t *enemy.Enemy) func() {
+ 	return func() {
+-		if c.c4Src != src {
++		if t.GetTag(riptideC4SrcKey) != src {
+ 			c.Core.Log.NewEvent("tartaglia c4 src check ignored, src diff", glog.LogCharacterEvent, c.Index()).
+ 				Write("src", src).
+-				Write("new src", c.c4Src)
++				Write("new src", t.GetTag(riptideC4SrcKey))
+ 			return
+ 		}
+ 		if !t.StatusIsActive(riptideKey) {
+@@ -68,7 +68,7 @@
+ 		}
+ 
+ 		if c.StatusIsActive(meleeKey) {
+-			c.rtSlashTick(t)
++			c.rtSlashTick(t, true)
+ 		} else {
+ 			c.rtFlashTick(t)
+ 		}
+@@ -161,10 +161,10 @@
+ 	// add 1.5s icd
+ 	t.AddStatus(riptideSlashICDKey, 90, true)
+ 
+-	c.rtSlashTick(t)
+-}
+-
+-func (c *char) rtSlashTick(t *enemy.Enemy) {
++	c.rtSlashTick(t, false)
++}
++
++func (c *char) rtSlashTick(t *enemy.Enemy, constellation bool) {
+ 	// trigger attack
+ 	ai := info.AttackInfo{
+ 		ActorIndex: c.Index(),
+@@ -178,6 +178,11 @@
+ 		Mult:       rtSlash[c.TalentLvlSkill()],
+ 	}
+ 
++	// C4's automatic Slash is treated as Normal Attack DMG; ordinary Slash
++	// retains Elemental Skill DMG and its original skill multiplier.
++	if constellation {
++		ai.AttackTag = attacks.AttackTagNormal
++	}
+ 	c.Core.QueueAttack(ai, combat.NewCircleHitOnTarget(t, nil, 3), 1, 1, c.particleCB)
+ 
+ 	c.Core.Log.NewEvent(
+@@ -261,7 +266,11 @@
+ 				Durability: 50,
+ 				Mult:       rtBurst[c.TalentLvlAttack()],
+ 			}
+-			c.Core.QueueAttack(ai, combat.NewCircleHitOnTarget(t, nil, 5), 0, 0)
++			c.Core.QueueAttack(ai, combat.NewCircleHitOnTarget(t, nil, 5), 0, 0, func(a info.AttackCB) {
++				if target, ok := a.Target.(*enemy.Enemy); ok && target != t {
++					c.applyRiptide("riptide burst", target)
++				}
++			})
+ 		}, 5)
+ 		// TODO: re-index riptide expiry frame array if needed
+ 		if c.Base.Cons >= 2 {
+diff --git a/internal/characters/tartaglia/skill.go b/internal/characters/tartaglia/skill.go
+--- a/internal/characters/tartaglia/skill.go
++++ b/internal/characters/tartaglia/skill.go
+@@ -199,19 +199,12 @@
+ 
+ 	skillCD := 0
+ 
+-	switch timeInMeleeStance := c.Core.F - c.eCast; {
+-	case timeInMeleeStance < 2*60:
+-		skillCD = 7 * 60
+-	case 2*60 <= timeInMeleeStance && timeInMeleeStance < 4*60:
+-		skillCD = 8 * 60
+-	case 4*60 <= timeInMeleeStance && timeInMeleeStance < 5*60:
+-		skillCD = 9 * 60
+-	case 5*60 <= timeInMeleeStance && timeInMeleeStance < 8*60:
+-		skillCD = 5*60 + timeInMeleeStance
+-	case 8*60 <= timeInMeleeStance && timeInMeleeStance < 30*60:
+-		skillCD = 6*60 + timeInMeleeStance
+-	case timeInMeleeStance >= 30*60:
++	timeInMeleeStance := c.Core.F - c.eCast
++	if timeInMeleeStance >= 30*60 {
+ 		skillCD = 45 * 60
++	} else {
++		// Manual cancellation uses six seconds plus whole seconds in stance.
++		skillCD = (6 + timeInMeleeStance/60) * 60
+ 	}
+ 
+ 	if c.Base.Cons >= 1 {
+diff --git a/internal/characters/tartaglia/tartaglia.go b/internal/characters/tartaglia/tartaglia.go
+--- a/internal/characters/tartaglia/tartaglia.go
++++ b/internal/characters/tartaglia/tartaglia.go
+@@ -14,6 +14,7 @@
+ 	riptideFlashICDKey = "riptide-flash-icd"
+ 	riptideKey         = "riptide"
+ 	riptideSlashICDKey = "riptide-slash-icd"
++	riptideC4SrcKey    = "tartaglia-c4-src"
+ 	particleICDKey     = "tartaglia-particle-icd"
+ 	meleeKey           = "tartagliamelee"
+ )
+@@ -23,7 +24,6 @@
+ 	*tmpl.Character
+ 	riptideDuration int
+ 	eCast           int  // the frame tartaglia casts E to enter melee stance
+-	c4Src           int  // used for c4
+ 	mlBurstUsed     bool // used for c6
+ }
+ 
+diff --git a/internal/characters/varka/asc.go b/internal/characters/varka/asc.go
+--- a/internal/characters/varka/asc.go
++++ b/internal/characters/varka/asc.go
+@@ -24,32 +24,34 @@
+ 		return
+ 	}
+ 
+-	dmgp := attributes.EleToDmgP(c.conversionElem)
++	if c.convertToFourWinds() {
++		dmgp := attributes.EleToDmgP(c.conversionElem)
+ 
+-	m := make([]float64, attributes.EndStatType)
++		m := make([]float64, attributes.EndStatType)
+ 
+-	c.AddStatMod(character.StatMod{
+-		Base:         modifier.NewBase("varka-a1-anemo", -1),
+-		AffectedStat: attributes.AnemoP,
+-		Amount: func() []float64 {
+-			m[dmgp] = 0
+-			m[attributes.AnemoP] = c.a1Buff
+-			return m
+-		},
+-	})
++		c.AddStatMod(character.StatMod{
++			Base:         modifier.NewBase("varka-a1-anemo", -1),
++			AffectedStat: attributes.AnemoP,
++			Amount: func() []float64 {
++				m[dmgp] = 0
++				m[attributes.AnemoP] = c.a1Buff
++				return m
++			},
++		})
+ 
+-	c.AddStatMod(character.StatMod{
+-		Base:         modifier.NewBase("varka-a1-"+c.conversionElem.String(), -1),
+-		AffectedStat: dmgp,
+-		Amount: func() []float64 {
+-			m[dmgp] = c.a1Buff
+-			m[attributes.AnemoP] = 0
+-			return m
+-		},
+-	})
++		c.AddStatMod(character.StatMod{
++			Base:         modifier.NewBase("varka-a1-"+c.conversionElem.String(), -1),
++			AffectedStat: dmgp,
++			Amount: func() []float64 {
++				m[dmgp] = c.a1Buff
++				m[attributes.AnemoP] = 0
++				return m
++			},
++		})
+ 
+-	// the buff updates every 1s
+-	c.a1UpdateBuff()
++		// the buff updates every 1s
++		c.a1UpdateBuff()
++	}
+ 
+ 	elementCount := make(map[attributes.Element]int)
+ 	for _, char := range c.Core.Player.Chars() {
+diff --git a/internal/characters/varka/cons.go b/internal/characters/varka/cons.go
+--- a/internal/characters/varka/cons.go
++++ b/internal/characters/varka/cons.go
+@@ -123,7 +123,7 @@
+ 		Base:         modifier.NewBase("varka-c6-cdmg", -1),
+ 		AffectedStat: attributes.CD,
+ 		Amount: func() []float64 {
+-			if c.a4Stacks == 0 {
++			if c.a4Stacks == 0 || !c.StatusIsActive(a4Key) {
+ 				return nil
+ 			}
+ 			m[attributes.CD] = float64(c.a4Stacks) * 0.2
+diff --git a/internal/characters/varka/skill.go b/internal/characters/varka/skill.go
+--- a/internal/characters/varka/skill.go
++++ b/internal/characters/varka/skill.go
+@@ -82,6 +82,11 @@
+ 
+ func (c *char) Skill(p map[string]int) (action.Info, error) {
+ 	if c.useSpecialSkill() {
++		// C6 allows either tap Skill or a Charged Attack to unleash the
++		// free Azure Devour granted by Four Winds' Ascension.
++		if c.c6FreeCA() {
++			return c.skillAzureDevour(true)
++		}
+ 		return c.fourWinds(c.c6FreeSkill())
+ 	}
+ 
+diff --git a/internal/characters/varka/varka.go b/internal/characters/varka/varka.go
+--- a/internal/characters/varka/varka.go
++++ b/internal/characters/varka/varka.go
+@@ -70,7 +70,7 @@
+ 
+ func (c *char) ActionReady(a action.Action, p map[string]int) (bool, action.Failure) {
+ 	if a == action.ActionSkill && c.useSpecialSkill() {
+-		if c.Charges(action.ActionSpecialSkill) > 0 || c.c6FreeSkill() {
++		if c.Charges(action.ActionSpecialSkill) > 0 || c.c6FreeSkill() || c.c6FreeCA() {
+ 			return true, action.NoFailure
+ 		}
+ 		return false, action.SkillCD
+diff --git a/internal/characters/wriothesley/asc.go b/internal/characters/wriothesley/asc.go
+--- a/internal/characters/wriothesley/asc.go
++++ b/internal/characters/wriothesley/asc.go
+@@ -118,15 +118,21 @@
+ 	}, "wriothesley-a4-heal")
+ }
+ 
+-func (c *char) applyA4(dur int) {
++func (c *char) applyA4() {
+ 	if c.Base.Ascension < 4 {
+ 		return
+ 	}
+ 	m := make([]float64, attributes.EndStatType)
+ 	c.AddStatMod(character.StatMod{
+-		Base:         modifier.NewBaseWithHitlag("wriothesley-a4", dur),
++		Base:         modifier.NewBase("wriothesley-a4", -1),
+ 		AffectedStat: attributes.ATKP,
+ 		Amount: func() []float64 {
++			// Prosecution Edict belongs to the Chilling Penalty state.
++			// Bind it to that status so its duration follows C1 extensions
++			// and it cannot persist after switching off the field.
++			if !c.StatusIsActive(skillKey) {
++				return nil
++			}
+ 			m[attributes.ATKP] = float64(c.a4Stack) * 0.06
+ 			return m
+ 		},
+diff --git a/internal/characters/wriothesley/skill.go b/internal/characters/wriothesley/skill.go
+--- a/internal/characters/wriothesley/skill.go
++++ b/internal/characters/wriothesley/skill.go
+@@ -42,7 +42,7 @@
+ 	c.resetC1SkillExtension()
+ 
+ 	c.AddStatus(skillKey, 10*60+skillCDDelay, true)
+-	c.applyA4(10*60 + skillCDDelay)
++	c.applyA4()
+ 	c.SetCDWithDelay(action.ActionSkill, 16*60, skillCDDelay)
+ 
+ 	return action.Info{
+@@ -91,6 +91,8 @@
+ 		prev := args[0].(int)
+ 		if prev == c.Index() {
+ 			c.DeleteStatus(skillKey)
++			c.resetA4()
++			c.DeleteStatMod("wriothesley-a4")
+ 		}
+ 	}, "wriothesley-exit")
+ }
+diff --git a/internal/characters/zibai/attack.go b/internal/characters/zibai/attack.go
+--- a/internal/characters/zibai/attack.go
++++ b/internal/characters/zibai/attack.go
+@@ -114,7 +114,7 @@
+ 				Element:            attributes.Geo,
+ 				IgnoreInfusion:     true,
+ 				Durability:         25,
+-				Mult:               mult[c.TalentLvlAttack()],
++				Mult:               mult[c.TalentLvlSkill()],
+ 				UseDef:             true,
+ 				HitlagFactor:       0.01,
+ 				HitlagHaltFrames:   skillAttackHitlagHaltFrame[counter][i] * 60,
+@@ -167,7 +167,7 @@
+ 			Element:          attributes.Geo,
+ 			IgnoreInfusion:   true,
+ 			Durability:       25,
+-			Mult:             skillLastAttackBonus[c.TalentLvlAttack()] * (1 + c.c4N4Bonus()),
++			Mult:             skillLastAttackBonus[c.TalentLvlSkill()] * (1 + c.c4N4Bonus()),
+ 			UseDef:           true,
+ 			IgnoreDefPercent: 1,
+ 		}
+diff --git a/internal/characters/zibai/cons.go b/internal/characters/zibai/cons.go
+--- a/internal/characters/zibai/cons.go
++++ b/internal/characters/zibai/cons.go
+@@ -82,7 +82,7 @@
+ 		char.AddReactBonusMod(character.ReactBonusMod{
+ 			Base: modifier.NewBase(c2Key+"-buff", -1),
+ 			Amount: func(ai info.AttackInfo) float64 {
+-				if !c.StatusIsActive(skillKey) {
++				if !c.StatusIsActive(skillKey) && !(c.finalStrideHit && ai.ActorIndex == c.Index() && ai.Abil == skillAbil2) {
+ 					return 0
+ 				}
+ 
+diff --git a/internal/characters/zibai/skill.go b/internal/characters/zibai/skill.go
+--- a/internal/characters/zibai/skill.go
++++ b/internal/characters/zibai/skill.go
+@@ -134,6 +134,7 @@
+ // Zibai will leave this mode after unleashing Spirit Steed's Stride 4 times, or when the skill's
+ // duration ends.
+ func (c *char) skillSkill() (action.Info, error) {
++	lastStride := c.skillsUsed+1 >= c.c1MaxSkillsPerSkill()
+ 	ap := combat.NewCircleHitOnTarget(c.Core.Combat.Player(), info.Point{Y: 2.5}, 3.5)
+ 	for i := range skillStride {
+ 		c.QueueCharTask(func() {
+@@ -162,7 +163,11 @@
+ 				ai.PoiseDMG = 50
+ 			}
+ 
++			// The final Stride ends the stance as soon as it is cast, but its
++			// own delayed Lunar hit still belongs to that stance for C2.
++			c.finalStrideHit = lastStride && i == 1
+ 			c.Core.QueueAttack(ai, ap, 0, 0, c.particleCB, c.c4SkillCB)
++			c.finalStrideHit = false
+ 		}, skillStrideHitmark[i])
+ 	}
+ 	c.DeleteStatus(radianceLCrICDKey)
+@@ -233,7 +238,7 @@
+ 		if !c.StatusIsActive(skillKey) {
+ 			return
+ 		}
+-		if c.StatusIsActive(radianceLCrICDKey) {
++		if c.Core.Player.GetMoonsignLevel() < 2 || c.StatusIsActive(radianceLCrICDKey) {
+ 			return
+ 		}
+ 		c.AddStatus(radianceLCrICDKey, 4*60, true)
+diff --git a/internal/characters/zibai/zibai.go b/internal/characters/zibai/zibai.go
+--- a/internal/characters/zibai/zibai.go
++++ b/internal/characters/zibai/zibai.go
+@@ -10,10 +10,11 @@
+ 
+ type char struct {
+ 	*tmpl.Character
+-	radiance   float64
+-	skillSrc   int
+-	skillsUsed int
+-	c6Elev     float64
++	radiance       float64
++	skillSrc       int
++	skillsUsed     int
++	finalStrideHit bool
++	c6Elev         float64
+ }
+ 
+ const lunarCrystallizeAbil = " (Lunar-Crystallize)"

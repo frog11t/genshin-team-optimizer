@@ -5,6 +5,17 @@ import {rotationBehaviorKey} from './rotation-behavior.mjs'
 import { sourceRows } from './dps-registry-data.mjs'
 import { ENGINE_CARRIES } from './engine-catalog.mjs'
 import {expandedPersonalCarries} from './expanded-personal-packs.mjs'
+// Specific source pages verified during the December 26 QA. Never fetch at runtime.
+const additionalVerifiedSources=new Set([
+  'https://gscouter.net/teams/wriothesley-furina-escoffier-citlali',
+  'https://sites.google.com/view/childeguide/teams/freeze-furina/citlali',
+  'https://sites.google.com/view/childeguide/teams/freeze-vodyanitsa/rosaria',
+  'https://gamewith.net/genshin-impact/article/show/72186',
+  'https://gamewith.net/genshin-impact/article/show/72975',
+  'https://gamewith.net/genshin-impact/article/show/73615',
+  'https://mobalytics.gg/genshin-impact/characters/varka-build-guide',
+  'https://mobalytics.gg/genshin-impact/characters/lohen-build-guide',
+])
 const own=(k)=>typeof k==='string'&&/^[A-Za-z][A-Za-z0-9]{1,75}$/.test(k)&&!['constructor','prototype','__proto__'].includes(k)
 const focused=['Nefer','Mavuika','Skirk','Sandrone','Columbina',...expandedPersonalCarries]
 const baseSources=Object.freeze({
@@ -31,7 +42,7 @@ const eligibleProfile=(row,owned)=>!owned||(
 )
 for(const r of sourceRows){
  if(!own(r.carry)||!Array.isArray(r.members)||r.members.length!==4||new Set(r.members).size!==4||r.members[0]!==r.carry)continue;
- if(!Array.isArray(r.moves)||typeof r.body!=='string'||!r.body||!(r.link===furinaPlungeGuide||r.link==="https://www.prydwen.gg/genshin-impact/characters/yumemizuki-mizuki"||r.link==="https://mobalytics.gg/genshin-impact/characters/valeriy-build-guide"||/^https:\/\/(?:db\.kqm\.gg|keqingmains\.com)\//.test(r.link)))continue;
+ if(!Array.isArray(r.moves)||typeof r.body!=='string'||!r.body||!(r.link===furinaPlungeGuide||additionalVerifiedSources.has(r.link)||r.link==="https://www.prydwen.gg/genshin-impact/characters/yumemizuki-mizuki"||r.link==="https://mobalytics.gg/genshin-impact/characters/valeriy-build-guide"||/^https:\/\/(?:db\.kqm\.gg|keqingmains\.com)\//.test(r.link)))continue;
  let rosters=byCarry.get(r.carry);if(!rosters)byCarry.set(r.carry,rosters=new Map())
  const key=rosterName(r.members)
  let list=rosters.get(key);if(!list)rosters.set(key,list=[])

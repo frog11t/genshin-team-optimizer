@@ -40,7 +40,7 @@ import {proposeIttoSoloGeoEnergy,proposeIttoErSands,proposeIttoDoubleHydroErSand
 import {citlaliMeltCatchId,citlaliMeltCoreId,citlaliMeltStrictId,isCitlaliMeltEnergyDraft,citlaliMeltNeedsQ,proposeCitlaliMeltEnergy} from './citlali-melt-energy.mjs'
 import {ENGINE_ACTORS, ENGINE_CARRIES, ENGINE_TRAVELERS, supportedEngineRoster} from './engine-catalog.mjs'
 
-export const TEAM_OPTIMIZER_BUILD='combat-audit-v2-ayaka-itto1-buffaudit1-role-tabs1'
+export const TEAM_OPTIMIZER_BUILD='combat-audit-v2-ayaka-itto1-buffaudit2-sourceqa1-role-tabs1'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const core = new URL('./', import.meta.url)

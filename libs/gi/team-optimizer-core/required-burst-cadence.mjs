@@ -23,3 +23,16 @@ export function withRequiredBurstCadence(body,required,actors,roundLimit){
   return stmt+' '+hard.map(([k],i)=>'if .'+actor+'.id==.'+actors[k]+'.id { goTeamCadence'+i+'=goTeamCadence'+i+'+'+n+'; }').join(' ')
  })+' '+check
 }
+
+// The original community Itto/Furina/Yelan/Xilonen script unconditionally
+// calls all four Q each round. Previous releases treated this as unconstrained
+// (and even offered a Q-skipping fallback), despite a measured native Yelan
+// energy wait of >7s. Preserve the exact sequence, require its stated cadence.
+// This is an audited named-source correction, not inference from arbitrary
+// source/custom scripts. Source: https://db.kqm.gg/db/RbwfzgQmJp6q
+const ittoBody='if i { xilonen skill,attack:2;} xilonen burst;furina skill,dash,burst;yelan burst,attack,skill,attack;xilonen skill,attack:2;aratakiitto attack,burst[prestack=1],attack,skill,attack:2,charge:5,dash,attack:3,charge:4,skill[travel=0],charge;delay(21);'
+export function withAuditedBurstCadence(profile){
+ if(profile?.kind!=='curated'||profile.id!=='source-RbwfzgQmJp6q'||typeof profile.body!=='string'||profile.body.trim()!==ittoBody||
+  profile.members?.join('/')!=='AratakiItto/Xilonen/Furina/Yelan')return profile
+ return {...profile,requiredBursts:{AratakiItto:1,Xilonen:1,Furina:1,Yelan:1}}
+}

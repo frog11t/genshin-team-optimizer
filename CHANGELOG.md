@@ -1,5 +1,8 @@
 # Changelog
 
+## v0.1.6-beta
+- Added source-backed rotations and fixed verified character, energy and terminal-damage calculation bugs.
+
 ## v0.1.5-beta
 - Separate teams where another character leads personal DPS; preserve independent average/peak rankings and history.
 - Added 28 unique source-backed rotation profiles, including Mizuki/Vodyanitsa; tightened native result validation.

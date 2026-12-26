@@ -27,16 +27,17 @@ if /I not "%ACTUAL%"=="%REV%" goto :fail
 git -C "%WORK%" apply --whitespace=nowarn "%HERE%patches\01-paired-seed.patch" || goto :fail
 git -C "%WORK%" apply --whitespace=nowarn "%HERE%patches\02-round-proof.patch" || goto :fail
 git -C "%WORK%" apply --whitespace=nowarn "%HERE%patches\03-buff-audit.patch" || goto :fail
+git -C "%WORK%" apply --whitespace=nowarn "%HERE%patches\04-rotation-qa.patch" || goto :fail
 set "GOOS=windows"
 set "GOARCH=amd64"
 set "GOAMD64=v1"
 set "CGO_ENABLED=0"
 pushd "%WORK%" || goto :fail
-go build -p 3 -buildvcs=false -trimpath -mod=readonly -ldflags "-X github.com/genshinsim/gcsim/pkg/simulator.sha1ver=%REV%-paired-seed1-roundproof1-buffaudit1" -o cli-output.exe ./cmd/gcsim
+go build -p 3 -buildvcs=false -trimpath -mod=readonly -ldflags "-X github.com/genshinsim/gcsim/pkg/simulator.sha1ver=%REV%-paired-seed1-roundproof1-buffaudit2" -o cli-output.exe ./cmd/gcsim
 set "STATUS=%ERRORLEVEL%"
 popd
 if not "%STATUS%"=="0" goto :fail
-powershell -NoProfile -Command "$ErrorActionPreference='Stop'; $f=Join-Path $env:WORK 'cli-output.exe'; if((Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash -ne '84befd0975f6e383ec4891f2354bb3bd147a14869fa98cbd2e296aba91fb03a1'){throw 'Unexpected native engine digest'}; [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($env:OUT))) | Out-Null; [IO.File]::Copy($f,$env:OUT,$false)" || goto :fail
+powershell -NoProfile -Command "$ErrorActionPreference='Stop'; $f=Join-Path $env:WORK 'cli-output.exe'; if((Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash -ne '859214b390db3cdbb21472275b98aba02ec45767ebba03916bf342edc06f7c2f'){throw 'Unexpected native engine digest'}; [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($env:OUT))) | Out-Null; [IO.File]::Copy($f,$env:OUT,$false)" || goto :fail
 rmdir /s /q "%WORK%"
 echo Built locally: "%OUT%"
 exit /b 0

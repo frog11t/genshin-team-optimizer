@@ -1,7 +1,8 @@
 import {normalizeSimulationDetail} from './detail-normalizer.mjs'
 import {firstPairedTrialSeed} from './paired-control-seed.mjs'
 import {verifyNativeRoundProof} from './native-round-proof.mjs'
-import {withRequiredBurstCadence} from './required-burst-cadence.mjs'
+import {withRequiredBurstCadence,withAuditedBurstCadence} from './required-burst-cadence.mjs'
+import {terminalSettlementFrames,withVerifiedTerminalSettlement} from './terminal-settlement.mjs'
 import {citlaliMeltRotations} from './citlali-melt-energy.mjs'
 import {indexGoodCharacters,travelerTrainingRow} from './good-character-identity.mjs'
 import {artifactDataIssue,weaponDataIssue} from './gear-inventory-validation.mjs'
@@ -148,9 +149,9 @@ export function availableRotations(inventory,loadout,members=Object.keys(loadout
   }
   const curated=getRotationProfiles(members).map(p=>({...p,kind:'curated'}))
   const proposed=generatedProfiles(members,{inventory,loadout}).map(p=>({...p,kind:'generated'}))
-  const sourced=builtinRotations(inventory,members,loadout)
+  const sourced=builtinRotations(inventory,members,loadout).map(withAuditedBurstCadence)
   const original=[...curated,...proposed,...monaCarryRotations(inventory,members),...mualaniCarryRotations(inventory,members),...budgetCoreDpsRotations(inventory,members),...budgetEnergyProfiles(inventory,members),...additionalMainDpsRotations(inventory,members),...extraPersonalRotations(inventory,members),...columbinaCarryRotations(inventory,members),...expandedPersonalRotations(inventory,members),...sourced.flatMap(p=>[p,withSourcedReadyFallback(p,members[0])].filter(Boolean))]
-  return citlaliMeltRotations(appendCompositionProfiles(original,inventory,members),inventory,members)
+  return citlaliMeltRotations(appendCompositionProfiles(original,inventory,members),inventory,members).map(withVerifiedTerminalSettlement)
 }
 
 // No gear search/engine launches necessary for a roster without a known action template.
@@ -172,7 +173,7 @@ export function buildSimConfig({inventory,simMemo,loadout,profileId,fixedProfile
     // fixedProfile is admitted only from this module's trusted server-owned shortlist,
     // never accepted by the HTTP input schema. In A/B runs, don't regenerate a
     // different sequence simply because the gear under test changes ER.
-    const profile=fixedProfile??availableRotations(inventory,assignment,members).find(p=>profileId===undefined||p.id===profileId)
+    const profile=withAuditedBurstCadence(fixedProfile??availableRotations(inventory,assignment,members).find(p=>profileId===undefined||p.id===profileId))
     if(!profile||profileId&&profile.id!==profileId||typeof profile.body!=='string'||!profile.body||
        !Array.isArray(profile.members)||profile.members[0]!==members[0]||profile.members.length!==members.length||
        new Set(profile.members).size!==members.length||!members.every(x=>profile.members.includes(x)))
@@ -242,7 +243,7 @@ export function buildSimConfig({inventory,simMemo,loadout,profileId,fixedProfile
     lines.push('for let i=0; i<'+rounds+'; i=i+1 { '+body+' print("go-team-round-end:", i); }')
     // A curated source may count the last hits after its last action. Trusted
     // adapter metadata only; the HTTP schema cannot supply these parameters.
-    const fixedTail=Number.isInteger(profile.settleFrames)&&profile.settleFrames>0&&profile.settleFrames<=180?profile.settleFrames:null
+    const fixedTail=terminalSettlementFrames(profile)
     if(hasNeferTail)lines.push('wait(goTeamTail);')
     else if(fixedTail)lines.push('wait('+fixedTail+');')
     return {supported:true,rounds,iterations,roundLimit,profileId:profile.id,members:profile.members,engineNames,favoniusOwners,...(travelerTraining?{travelerTraining}:{}),kind:profile.kind,requiredBursts:profile.requiredBursts,
@@ -357,10 +358,33 @@ export function summarizeFavoniusOfferedEnergy(sources,owners){
 
 const requiredBurstMissed=(cfg,actor,evidence)=>({
   supported:false,profileId:cfg.profileId,reasonCode:'required-burst-missing',requiredBurstActor:actor,requiredBurstEvidence:evidence,
-  reason:'Симуляция недоступна: Не выполнена обязательная ульта: '+actor+'.',
+  reason:evidence==='hidden-energy-wait'?'Симуляция недоступна: Ожидание энергии задержало обязательную ульту: '+actor+'.':'Симуляция недоступна: Не выполнена обязательная ульта: '+actor+'.',
 })
 
-export const NATIVE_ROUND_PROOF_ENGINE_REVISION=ENGINE_BASE_REVISION+'-paired-seed1-roundproof1-buffaudit1'
+// Use per-trial minimum casts, not ensemble average: over-casting in one trial
+// cannot compensate for another that missed a mandatory Q. Native action
+// aggregates include zero counts for trials without that action. The native
+// failure aggregator reports time spent trying an unavailable action in seconds;
+// explicit, authored waits are not failures, but hidden insufficient-energy waits
+// are not evidence of timely mandatory bursts. Fractional authored requirements
+// are minimum total cadence across the measured window, not invented round parity.
+export function requiredBurstEnsembleIssue(cfg,statistics,{strict=false}={}){
+  for(const [actor,rate] of Object.entries(cfg.requiredBursts??{})){
+    if(!Number.isFinite(rate)||rate<=0)continue
+    const i=cfg.members.indexOf(actor)
+    const q=statistics?.character_actions?.[i]?.sources?.burst
+    const min=Number.isFinite(q?.min)?q.min:strict?NaN:q?.mean??0
+    if(!Number.isFinite(min)||min<rate*cfg.rounds-0.001)
+      return {actor,evidence:Number.isFinite(min)?'ensemble-minimum-count':'ensemble-count-unavailable'}
+    const wait=statistics?.failed_actions?.[i]?.insufficient_energy?.max
+    if((strict&&!Number.isFinite(wait))||(Number.isFinite(wait)&&wait>1e-9))
+      return {actor,evidence:Number.isFinite(wait)?'hidden-energy-wait':'energy-wait-unavailable'}
+  }
+  return null
+}
+
+const LEGACY_ROUND_PROOF_ENGINE_REVISION=ENGINE_BASE_REVISION+'-paired-seed1-roundproof1-buffaudit1'
+export const NATIVE_ROUND_PROOF_ENGINE_REVISION=ENGINE_BASE_REVISION+'-paired-seed1-roundproof1-buffaudit2'
 export async function hasNativeRoundProof(executable){
   return (await engineRevision(executable))===NATIVE_ROUND_PROOF_ENGINE_REVISION
 }
@@ -394,7 +418,7 @@ export async function simulateTeam({executable,timeoutMs=30000,audit=false,seed,
     }
     await writeFile(input,program)
     const pairedVersion=ENGINE_BASE_REVISION+'-paired-seed1'
-    const fixedTrace=!!tracePath&&seed!==undefined&&[pairedVersion,NATIVE_ROUND_PROOF_ENGINE_REVISION].includes(executableRevision)
+    const fixedTrace=!!tracePath&&seed!==undefined&&[pairedVersion,LEGACY_ROUND_PROOF_ENGINE_REVISION,NATIVE_ROUND_PROOF_ENGINE_REVISION].includes(executableRevision)
     const controlSeed=fixedTrace?firstPairedTrialSeed(seed):undefined
     const flags=['-c',input,'-out',output,'-nb',...rng,...frameLimit,...(proofPath?['-optimizer-round-proof',proofPath,'-optimizer-rounds',String(cfg.rounds)]:[]),...(tracePath&&!fixedTrace?['-sample',tracePath]:[])]
     if(!hasMemoryReserve())return memoryBlocked()
@@ -438,15 +462,13 @@ export async function simulateTeam({executable,timeoutMs=30000,audit=false,seed,
         (!Object.hasOwn(actions,'burst')||Number.isFinite(actions.burst?.mean))
       burstCasts[n]=actions?.burst?.mean??0
       const energySources=s.total_source_energy?.[i]?.sources
-      energy[n]={received:energySources?Object.values(energySources).reduce((v,a)=>v+(a.mean||0),0):null,burstCasts:burstCasts[n],insufficientEnergy:s.failed_actions?.[i]?.insufficient_energy?.mean??null}
+      energy[n]={received:energySources?Object.values(energySources).reduce((v,a)=>v+(a.mean||0),0):null,burstCasts:burstCasts[n],insufficientEnergy:s.failed_actions?.[i]?.insufficient_energy?.mean??null,maxInsufficientEnergy:s.failed_actions?.[i]?.insufficient_energy?.max??null}
       const favoniusOfferedEnergy=summarizeFavoniusOfferedEnergy(energySources,cfg.favoniusOwners)
       if(favoniusOfferedEnergy!==undefined)energy[n].favoniusOfferedEnergy=favoniusOfferedEnergy
       memberDps[n]=s.character_dps?.[i]?.mean??null
     }
-    for (const [who,minPerRound] of Object.entries(cfg.requiredBursts??{})) {
-      if ((burstCasts[who]??0)<minPerRound*cfg.rounds-0.001)
-        return requiredBurstMissed(cfg,who,'ensemble-count')
-    }
+    const missed=requiredBurstEnsembleIssue(cfg,s,{strict:requireNativeRoundProof})
+    if(missed)return requiredBurstMissed(cfg,missed.actor,missed.evidence)
     let roundProof
     if(proofPath){
       const sidecar=await readFile(proofPath,'utf8').then(JSON.parse).catch(()=>null)

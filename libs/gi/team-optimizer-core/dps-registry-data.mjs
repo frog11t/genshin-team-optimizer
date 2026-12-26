@@ -1,3 +1,5 @@
+import {qaEarlySourceRows} from './sourced-qa-early-20261226.mjs'
+import {qaLate20261226Rows} from './sourced-qa-late-20261226.mjs'
 import {yaeRoleRows} from './sourced-yae-role-20261226.mjs'
 import {emilieRoleRows} from './sourced-emilie-role-20261226.mjs'
 import {kleeRoleRows} from './sourced-klee-role-20261226.mjs'
@@ -462,4 +464,6 @@ export const sourceRows = [
 ...tighnariRoleRows,
 ...keqingRoleRows,
 ...mizukiRoleRows,
+...qaEarlySourceRows,
+...qaLate20261226Rows,
 ];

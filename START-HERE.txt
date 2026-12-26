@@ -1,4 +1,4 @@
-GENSHIN TEAM OPTIMIZER v0.1.5-beta (Windows x64)
+GENSHIN TEAM OPTIMIZER v0.1.6-beta (Windows x64)
 
 1. Extract ALL files.
 2. Double-click Start-Team-Optimizer.bat.

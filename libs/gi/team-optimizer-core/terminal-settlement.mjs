@@ -1,0 +1,47 @@
+// Evidence-backed terminal settlement for the exact existing sourced profiles.
+// Native round markers prove actions were executed, NOT that their pending
+// impacts landed. These are *final-only* waits: preserve every cycle's timing,
+// then include the extra elapsed time in the native duration/DPS denominator.
+// Delayed autonomous attacks beyond the evidenced terminal hit are not
+// universally settled. Explicitly authored ordinary metadata remains capped.
+const audited = Object.freeze({
+  // 26 Dec paired Ganyu: Frostflake arrow/bloom pair (13 -> 14 each).
+  'source-BMQBK8wRhDWL': ['Ganyu', /ganyu skill,aim,burst,aim,skill,aim:5;\s*$/, 27],
+  // Same terminal Frostflake shot, identical distance and 10f travel default.
+  'source-CphfRKpQLkJw': ['Ganyu', /ganyu aim:7;\s*$/, 27],
+  // Wriothesley terminal Q has five strikes and Ousia; 75f recovers both.
+  // This is only the four sourced profiles with this identical final branch.
+  'source-ptHLktWdLz69': ['Wriothesley', /if \.wriothesley\.burst\.ready\s*\{\s*wriothesley burst;\s*\}\s*else\s*\{\s*wriothesley charge;\s*\}\s*$/, 75],
+  'source-HRJtRgjJJb7L': ['Wriothesley', /if \.wriothesley\.burst\.ready\s*\{\s*wriothesley burst;\s*\}\s*else\s*\{\s*wriothesley charge;\s*\}\s*$/, 75],
+  'source-zjgdgFWdwgk7': ['Wriothesley', /if \.wriothesley\.burst\.ready\s*\{\s*wriothesley burst;\s*\}\s*else\s*\{\s*wriothesley charge;\s*\}\s*$/, 75],
+  'source-Dc8WNDfFzphF': ['Wriothesley', /if \.wriothesley\.burst\.ready\s*\{\s*wriothesley burst;\s*\}\s*else\s*\{\s*wriothesley charge;\s*\}\s*$/, 75],
+  // Lyney arrows do arrive after a short tail, but the final outstanding
+  // Grin-Malkin hat(s) detonate later. Raw paired 300f regressions restored
+  // all intended delayed hat hits; the 5s increase is counted in DPS.
+  // The 180f metadata cap is NOT raised for arbitrary profiles/custom input.
+  'source-bw8MqrfHjWqH': ['Lyney', /lyney skill,aim:2;\s*$/, 300],
+  'source-pQfTHHM8mTcr': ['Lyney', /if i < 5\s*\{\s*lyney skill,aim;\s*\}\s*else\s*\{\s*lyney aim,skill;\s*\}\s*$/, 300],
+  // Chasca Odette/Qiqi: four missing shells on the last partial aimed shot;
+  // same rotation with final 100f passes two/four-round paired control.
+  'source-kqm-cb9466b0-5d3e-4ed0-87b7-2360bbc64514': ['Chasca', /if \.chasca\.burst\.ready\s*\{\s*chasca burst;\s*\}\s*else\s*\{\s*chasca aim\[bullets=4\];\s*\}\s*$/, 100],
+  // Tartaglia source ends in ranged Q after leaving melee stance. Terminal
+  // ranged Q had no damage despite success marker; 100f restores the impact.
+  'source-878qCjdgdGGz': ['Tartaglia', /tartaglia burst;\s*$/, 100],
+})
+export function verifiedTerminalFrames(profile){
+  if(profile?.kind!=='curated'||typeof profile.id!=='string'||typeof profile.body!=='string')return null
+  const id=profile.id.replace(/-(?:support-q-ready|oz-q-ready)$/,'')
+  const row=Object.hasOwn(audited,id)?audited[id]:null
+  if(!row||profile.members?.[0]!==row[0]||!row[1].test(profile.body))return null
+  return row[2]
+}
+export function terminalSettlementFrames(profile){
+  const declared=Number.isInteger(profile?.settleFrames)&&profile.settleFrames>0&&profile.settleFrames<=180?profile.settleFrames:0
+  return Math.max(declared,verifiedTerminalFrames(profile)??0)||null
+}
+export function withVerifiedTerminalSettlement(profile){
+  const frames=verifiedTerminalFrames(profile)
+  // Expose the actual behavior to profile dedup/history rather than only
+  // applying it inside the subprocess configuration.
+  return frames?{...profile,settleFrames:terminalSettlementFrames(profile)}:profile
+}
