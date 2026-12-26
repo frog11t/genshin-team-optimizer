@@ -3,6 +3,7 @@
 // Kit-role facts for HP/DEF/EM/hybrid and energy modes verified against KQM guides:
 // https://keqingmains.com/misc/artifacts/ and character guide links below.
 import {characterMeta,weaponMeta,weaponCurves,knownSetKeys} from './gear-catalog-data.mjs'
+import {ENGINE_CHARACTER_WEAPONS} from './engine-catalog.mjs'
 
 const own=(o,k)=>!!o&&Object.hasOwn(o,k)
 const cr=['critRate_','critDMG_'], er='enerRech_', atk='atk_', hp='hp_', def='def_', em='eleMas'
@@ -28,7 +29,7 @@ const traveler=(k)=>typeof k==='string'&&/^Traveler(Anemo|Geo|Electro|Dendro|Hyd
 const nativeElements=Object.freeze({Anastasya:'cryo',Danica:'electro'})
 const metadata=(k)=>{
  if(own(characterMeta,k))return {element:characterMeta[k][0],weaponType:characterMeta[k][1]}
- if(own(nativeElements,k))return {element:nativeElements[k],weaponType:null}
+ if(own(nativeElements,k))return {element:nativeElements[k],weaponType:ENGINE_CHARACTER_WEAPONS[k]??null}
  if(traveler(k))return {element:k.slice(8).replace(/[FM]$/,'').toLowerCase(),weaponType:'sword'}
  return {element:null,weaponType:null}
 }
@@ -55,7 +56,10 @@ reg('Albedo','def',sets('HuskOfOpulentDreams',gt),'albedo-quickguide',sets('Urak
 reg('Zibai Linnea','def-lunar',sets(night,silk,'HuskOfOpulentDreams'),null,sets('LightbearingMoonshard','FluteOfEzpitzal','TheDaybreakChronicles'))
 reg('AratakiItto','def',sets('HuskOfOpulentDreams','RetracingBolide'),'itto-quickguide',sets('RedhornStonethresher','SerpentSpine','Whiteblind','FavoniusGreatsword'))
 reg('Noelle','def-atk',sets('HuskOfOpulentDreams',mh,'RetracingBolide'),'noelle-quickguide',sets('RedhornStonethresher','SerpentSpine','Whiteblind','FavoniusGreatsword'))
-reg('Navia','atk',sets('NighttimeWhispersInTheEchoingWoods',codex,gt),'navia-quickguide',sets('Verdict','SerpentSpine','UltimateOverlordsMegaMagicSword'))
+// Current KQM weapon guide includes several newer strong stat options; these
+// are shortlist hints, not fixed DPS order or assumed passive uptime.
+// https://keqingmains.com/navia/#Weapons
+reg('Navia','atk',sets('NighttimeWhispersInTheEchoingWoods',codex,gt),'navia-quickguide',sets('Verdict','GestOfTheMightyWolf','AThousandBlazingSuns','BeaconOfTheReedSea','ATeaspoonOfTranscendence','RedhornStonethresher','SerpentSpine','TheUnforged','FangOfTheMountainKing','WolfsGravestone','TalkingStick','TidalShadow','UltimateOverlordsMegaMagicSword'))
 reg('Ningguang','atk',sets('NighttimeWhispersInTheEchoingWoods','ArchaicPetra','EchoesOfAnOffering'),'ningguang-quickguide')
 reg('Xilonen','def',sets(codex,scroll,'HuskOfOpulentDreams'),'xilonen-quickguide',sets('PeakPatrolSong','FluteOfEzpitzal','FavoniusSword'))
 reg('YunJin Gorou Kachina','def',sets('HuskOfOpulentDreams',nob,scroll))
@@ -92,7 +96,10 @@ reg('Gaming Diluc Klee Yanfei','atk-hybrid',sets('CrimsonWitchOfFlames',mh,'Long
 reg('Emilie','atk',sets('UnfinishedReverie',deep,gt),'emilie-quickguide',sets('LumidouceElegy','Deathmatch','FavoniusLance'))
 reg('Beidou Xiangling Xingqiu','burst',sets(emblem,nob,gt))
 reg('Rosaria Kaeya Chongyun Shenhe Escoffier','burst',sets(emblem,'BlizzardStrayer',gt,nob))
-reg('Lohen Varka Sandrone Odette Alyosha Valeriy Vesna Mitya','flex',sets(gt,'DisenchantmentInDeepShadow','HeartOfTheFurnace'))
+reg('Lohen Varka Sandrone Odette Alyosha Valeriy Vesna','flex',sets(gt,'DisenchantmentInDeepShadow','HeartOfTheFurnace'))
+// Mitya's sustained direct Stellar-Conduct damage scales on EM/CRIT, not HP/DEF.
+// ATK and electro DMG remain low-weight alternatives for his ordinary burst/hits.
+reg('Mitya','stellar-conduct-em',sets('WanderersTroupe',gl,'DisenchantmentInDeepShadow','HeartOfTheFurnace'),null,sets('StarsealedEdict','DawningFrost','ReliquaryOfTruth','AThousandFloatingDreams','SacrificialFragments','EtherlightSpindlelute','EchoesOfTheHeart','WanderingEvenstar','TheWidsith','FavoniusCodex'))
 reg('Nefer','em-crit',sets(night,gl,deep),'nefer-quickguide')
 reg('Skirk','atk',sets('FinaleOfTheDeepGalleries',mh),'skirk-quickguide')
 reg('Mavuika','atk-hybrid',sets(codex,'CrimsonWitchOfFlames'),'mavuika-quickguide')
@@ -101,7 +108,7 @@ reg('Mona','burst',sets(emblem,nob,'HeartOfDepth'),'mona-quickguide')
 reg('Kaveh','reaction-em',sets(p,gl,deep),'kaveh-quickguide')
 reg('Kirara Baizhu Yaoyao Diona Layla Candace Dahlia Vodyanitsa','driver-heal',sets(nob,'TenacityOfTheMillelith','OceanHuedClam'))
 reg('Venti LanYan Jean Xianyun Sayu Ifa','atk-hybrid',sets(vv,gl,nob))
-reg('YumemizukiMizuki','reaction-em',sets(vv,gl),'mizuki-quickguide',sets('SunnyMorningSleepin','AThousandFloatingDreams','SacrificialFragments','WanderingEvenstar','FavoniusCodex','MagicGuide'))
+reg('YumemizukiMizuki','reaction-em',sets(vv,gl),'mizuki-quickguide',sets('SunnyMorningSleepIn','AThousandFloatingDreams','SacrificialFragments','WanderingEvenstar','FavoniusCodex','MagicGuide'))
 reg('Amber Faruzan Collei Dori Jahoda Prune','flex',sets(nob,'SilkenMoonsSerenade',gt))
 reg('KujouSara','burst',sets(nob,emblem))
 reg('Zhongli','hp',sets('TenacityOfTheMillelith','ArchaicPetra',nob),'zhongli-quickguide')
@@ -134,7 +141,21 @@ function describe(kind,e){
   case 'def-lunar': return row({...crit,[def]:1.65,def:.04,[er]:.65,[em]:.08,...(D?{[D]:.35}:{})},[def,er,em],[def,...E],[...cr,def],{usefulKeys:[def,...cr,er,em],setHints:[night,silk,'HuskOfOpulentDreams']})
   case 'em-crit': return row({...crit,[em]:.27,[atk]:.32,[er]:.72,...dm},[em,atk,er],[...E,em],[...cr,em],{usefulKeys:[em,...cr,er,atk],setHints:[gl,deep]})
   case 'reaction-em': return row({[em]:.42,[er]:.68,[hp]:.18,critRate_:.12},[em,er],[em],[em],{usefulKeys:[em,er],setHints:[p,gl,deep,vv]})
+  case 'stellar-conduct-em': return row({...crit,[em]:.38,[atk]:.25,atk:.01,[er]:1.25,...(D?{[D]:.30}:{})},[em,er],[em],[...cr,em],{usefulKeys:[em,...cr,er,atk],setHints:['WanderersTroupe',gl,'DisenchantmentInDeepShadow','HeartOfTheFurnace']})
   case 'stellar-swirl': return row({...crit,[em]:.29,[er]:.30},[em,er],[em],[...cr,em],{usefulKeys:[em,...cr,er],setHints:['HeartOfTheFurnace',vv,gl]})
+  // Wriothesley direct Stellar-Conduct uses ATK/EM/CRIT; regular Cryo
+  // DMG% does not increase the direct Stellar component, and the source
+  // route deliberately skips his Burst (KQM Wriothesley Quick Guide).
+  // Anastasya's direct Stellar damage favors ATK over elemental bonus; the
+ // off-field form has higher ER priority. Advisory weights only:
+ // https://gamewith.net/genshin-impact/article/show/25145
+ // https://mobalytics.gg/genshin-impact/characters/anastasya-build-guide
+ case 'anastasya-stellar-main': return row({...crit,[atk]:1.25,[er]:.58,[em]:.09,atk:.045,cryo_dmg_:.35},[atk,er],[atk,'cryo_dmg_'],cr,{usefulKeys:[atk,...cr,er,em],setHints:['EpochalAdvent','DisenchantmentInDeepShadow','ScarletProof']})
+ case 'anastasya-stellar-support': return row({...crit,[atk]:1.15,[er]:1.05,[em]:.09,atk:.045,cryo_dmg_:.35},[atk,er],[atk,'cryo_dmg_'],cr,{usefulKeys:[atk,...cr,er,em],setHints:['HeartOfTheFurnace','EpochalAdvent']})
+ case 'stellar-conduct-atk': return row({...crit,[atk]:1.2,[em]:.35,[er]:0,atk:.04},[atk,em],[atk,em],cr,{usefulKeys:[atk,em,...cr],setHints:['DisenchantmentInDeepShadow',mh,gl]})
+  // Varka combines Anemo and the infused PHEC element. ATK% is useful
+  // across both; keep elemental options advisory for team-dependent buffs.
+  case 'varka-mixed': {const elems=['pyro','hydro','electro','cryo','anemo'].map(dmg);return row({...crit,[atk]:1.3,[er]:.04,atk:.04,...Object.fromEntries(elems.map(k=>[k,.5]))},[atk],[atk,...elems],cr,{usefulKeys:[atk,...cr],setHints:['ADayCarvedFromRisingWinds','ShimenawasReminiscence','DesertPavilionChronicle',glad]})}
   case 'healer-hybrid': return row({[hp]:1.10,hp:.014,[er]:1,[he]:1.1,[em]:.115,critRate_:.45},[hp,er,em],[hp,em],[hp,he,'critRate_',em],{usefulKeys:[hp,er,em],setHints:[nob,'TenacityOfTheMillelith','OceanHuedClam']})
   case 'physical': return row({...crit,[atk]:1,[er]:.83,atk:.034,physical_dmg_:2.0,...(D?{[D]:.45}:{})},[atk,er],[dmg('physical'),...E,atk],cr,{usefulKeys:[atk,...cr,er],setHints:['PaleFlame','BloodstainedChivalry',glad]})
   default:{const x={[atk]:.76,[hp]:.66,[def]:.70,[em]:.135,[er]:.84,...crit,atk:.034,hp:.006,def:.025,...dm};return row(x,[atk,hp,def,em,er],[...E,atk,hp,def,em,...(D?[]:mixed)],[...cr,atk,hp,def,em,he],{usefulKeys:[],setHints:[gt,gl,nob,emblem],fallback:true})}
@@ -156,6 +177,14 @@ function chosenKind(key,team,explicit){
  if(key==='KukiShinobu')return els.has('dendro')&&els.has('hydro')?'reaction-em':'healer-hybrid'
  // Regular Swirl doesn't crit; the separately enabled Stellar Swirl can.
  if(key==='YumemizukiMizuki'&&team.some(k=>k==='Odette'||/^TravelerCryo[MF]?$/.test(k)))return 'stellar-swirl'
+ // Only this explicit Stellar-Conduct context gets the no-ER/no-Cryo
+ // prior; conventional Wriothesley melt/freeze builds stay unchanged.
+ if(key==='Wriothesley'&&primary&&team.includes('Odette')&&els.has('electro'))return 'stellar-conduct-atk'
+ if(key==='Anastasya')return primary?'anastasya-stellar-main':'anastasya-stellar-support'
+ if(key==='Varka'&&primary)return 'varka-mixed'
+ // The sole authored Zhongli on-field roster uses Normal Attacks and
+ // Superconduct. Support Zhongli must retain his shield-oriented prior.
+ if(key==='Zhongli'&&primary&&team.includes('Chiori')&&team.includes('Rosaria')&&team.includes('Fischl'))return 'physical'
  if(!primary&&reactionFlexible.has(key)&&els.has('dendro')&&els.has('hydro'))return 'reaction-em'
  return !primary&&own(supportRoles,key)?supportRoles[key]:unit[key]?.family??'flex'
 }
@@ -169,19 +198,29 @@ export function gearRoleProfile(key,{team=[key],mode}={}){
  const {element,weaponType}=metadata(key)
  const u=own(unit,key)?unit[key]:undefined
  const kind=chosenKind(key,team,mode)
- const spec=describe(kind,element)
+ const spec=key==='Zhongli'&&kind==='physical'?row({...crit,[atk]:1.3,[hp]:.35,[er]:0,physical_dmg_:1.9,atk:.04},[atk],[dmg('physical'),atk],cr,{usefulKeys:[atk,hp,...cr],setHints:['PaleFlame','BloodstainedChivalry',glad]}):describe(kind,element)
  const physicalKuki=key==='KukiShinobu'&&kind==='physical'
  const saraSupport=key==='KujouSara'&&team[0]!==key
  const chascaShells=key==='Chasca'&&team[0]===key
- const existing=saraSupport?['ElegyForTheEnd','SkywardHarp','SacrificialBow','FadingTwilight','FavoniusWarbow']:
+ const wrioStellar=key==='Wriothesley'&&kind==='stellar-conduct-atk'
+ const varkaMixed=key==='Varka'&&kind==='varka-mixed'
+ const physicalZhongli=key==='Zhongli'&&kind==='physical'
+ const existing=key==='Anastasya'?(team[0]===key?['Silverdawn','PolarStar','JadeVista','SkywardHarp','TheFirstGreatMagic','ThunderingPulse']:['BreezeborneRefrain','Silverdawn','ElegyForTheEnd','FavoniusWarbow']).filter(w=>weaponCatalogType(w)==='bow'):
+  wrioStellar?['CashflowSupervision','ClashOfKings','ReliquaryOfTruth','KagurasVerity','TheWidsith','VividNotions','EchoesOfTheHeart']:
+  varkaMixed?['GestOfTheMightyWolf','AThousandBlazingSuns','BeaconOfTheReedSea','RedhornStonethresher','ATeaspoonOfTranscendence','Verdict','SerpentSpine']:
+  physicalZhongli?['CrescentPike','VortexVanquisher','WhiteTassel','Deathmatch','PrimordialJadeWingedSpear']:
+  saraSupport?['ElegyForTheEnd','SkywardHarp','SacrificialBow','FadingTwilight','FavoniusWarbow']:
   physicalKuki?['AquilaFavonia','PrimordialJadeCutter','PrototypeRancour','TheBlackSword']:
   kind==='reaction-em'&&key==='RaidenShogun'?['DragonsBane','KitainCrossSpear','Moonpiercer']:u?.weapons??[]
  const preferred=team[0]===key||!u||kind===u.family?u?.preferred??[]:[]
- const sb=physicalKuki?['PaleFlame','GladiatorsFinale','BloodstainedChivalry',...(team.includes('Furina')?[mh]:[])]:
+ const sb=wrioStellar?spec.setHints:
+  varkaMixed?[...spec.setHints,...(team.includes('Furina')?[mh]:[]),...(team.includes('Odette')||team.some(k=>/^TravelerCryo/.test(k))?['ScarletProof']:[])]:
+  physicalZhongli?['PaleFlame','BloodstainedChivalry','GladiatorsFinale','ShimenawasReminiscence','EchoesOfAnOffering']:
+  physicalKuki?['PaleFlame','GladiatorsFinale','BloodstainedChivalry',...(team.includes('Furina')?[mh]:[])]:
   key==='RaidenShogun'&&kind==='reaction-em'?[p,gl,deep]:[...preferred,...spec.setHints]
  const name=team[0]===key?'main':kind==='reaction-em'?'reaction':'auxiliary'
  return {...spec,weaponType,element,sets:setKey(sb),weapons:existing,softMains:true,
-  role:name,family:kind,source:u?.guide?GUIDE+u.guide:null,
+  role:name,family:kind,source:key==='Mitya'?'https://mobalytics.gg/genshin-impact/characters/mitya-build-guide':key==='Anastasya'?'https://gamewith.net/genshin-impact/article/show/25145':wrioStellar?GUIDE+'wriothesley-quickguide/':varkaMixed?GUIDE+'varka-quickguide/':physicalZhongli?'https://keqingmains.com/zhongli/':u?.guide?GUIDE+u.guide:null,
   contextualWeapon:true, baseAtkSupport:saraSupport, chascaShells, usefulKeys:[...new Set(spec.usefulKeys)],
   ...(spec.fallback?{fallback:true}:{})}
 }

@@ -6,9 +6,11 @@ Independent, unofficial project based in part on [Genshin Optimizer](https://git
 
 ## Quick start (Windows x64)
 
-1. Download **Genshin-Team-Optimizer-Windows-x64-Portable-v0.1.6-beta.zip** from the [Releases page](https://github.com/frog11t/genshin-team-optimizer/releases). Choose the portable ZIP, not the automatically generated Source code ZIP.
+1. Download **Genshin-Team-Optimizer-Windows-x64-Portable-v0.1.7-beta.zip** from the [Releases page](https://github.com/frog11t/genshin-team-optimizer/releases). Choose the portable ZIP, not the automatically generated Source code ZIP.
 2. Extract the entire archive and double-click **Start-Team-Optimizer.bat**. Keep the window open. No installation of Node.js, Git or Go is needed.
 3. Add one or more GOOD/JSON inventory files with characters, weapons and artifacts. Use the inventory selector to switch between saved accounts, then choose your main damage dealer and optimize.
+
+A separate conditional results section may show a source rotation whose support constellation is missing. It uses the actual imported constellation, is explicitly unavailable as an exact source result, and never competes in the normal DPS ranking.
 
 If the browser does not open, visit http://127.0.0.1:8791/team-optimizer/. To stop, press Ctrl+C in the launcher.
 

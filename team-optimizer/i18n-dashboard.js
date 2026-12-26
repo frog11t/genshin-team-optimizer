@@ -83,6 +83,10 @@
     // Top-level statistics.
     'Персонаж':'Character',
     'Подробная статистика':'Detailed Statistics',
+    'Предупреждения симулятора:':'Simulator warnings:',
+    'Цели перекрывались хотя бы в одном прогоне.':'Targets overlapped in at least one run.',
+    'Среднее ожидание по этой причине не меньше 1 с за прогон; это не обязательно означает пропуск ульты.':
+      'The average wait for this reason is at least 1 second per run; this does not necessarily indicate a missed Burst.',
     'Для этого замера подробная статистика не сохранена.':'Detailed statistics were not saved for this measurement.',
     'Значения графика':'Chart Data',
     'Распределение DPS':'DPS Distribution',

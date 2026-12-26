@@ -22,11 +22,12 @@ git -C "$work" apply --whitespace=nowarn "$here/patches/01-paired-seed.patch"
 git -C "$work" apply --whitespace=nowarn "$here/patches/02-round-proof.patch"
 git -C "$work" apply --whitespace=nowarn "$here/patches/03-buff-audit.patch"
 git -C "$work" apply --whitespace=nowarn "$here/patches/04-rotation-qa.patch"
+git -C "$work" apply --whitespace=nowarn "$here/patches/05-inventory-conditional-qa.patch"
 (cd "$work" && go build -p 3 -buildvcs=false -trimpath -mod=readonly \
-    -ldflags "-X github.com/genshinsim/gcsim/pkg/simulator.sha1ver=${rev}-paired-seed1-roundproof1-buffaudit2" \
+    -ldflags "-X github.com/genshinsim/gcsim/pkg/simulator.sha1ver=${rev}-paired-seed1-roundproof1-buffaudit4" \
     -o "$work/cli-output" ./cmd/gcsim)
 actual=$(sha256sum "$work/cli-output" | cut -d ' ' -f1)
-test "$actual" = 8ec669f081aa313cb0d2bd402ae6cbd74eca934a96ccb1a8946add00b294022f || { echo "Unexpected binary hash: $actual" >&2; exit 1; }
+test "$actual" = b2aec0fd3fb19a48638af35fa3783229502188839958107c0cc34c7055476de3 || { echo "Unexpected binary hash: $actual" >&2; exit 1; }
 mkdir -p "$(dirname -- "$out")"
 # noclobber guards against an output created after the initial check.
 cat "$work/cli-output" > "$out"

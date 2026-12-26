@@ -1,5 +1,5 @@
 const data={
- Venti:{link:'https://keqingmains.com/q/venti-quickguide/#On-Field_DPS',
+ Venti:{link:'https://keqingmains.com/q/venti-quickguide/#Example_Teams-2',
   teams:[['Venti','Faruzan','Fischl','Bennett'],['Venti','Faruzan','Albedo','Bennett']]},
  Kaeya:{link:'https://keqingmains.com/q/kaeya-quickguide/',
   teams:[['Kaeya','Chongyun','Aino','LanYan'],['Kaeya','Rosaria','Xiangling','Bennett']]},
@@ -17,15 +17,28 @@ export function extraPersonalRotations(inventory,members){
  const make=(key,label,active,body)=>({id:'generated-'+c.toLowerCase()+'-personal-'+key,label,
   source:p.link,kind:'generated',carryRole:'main',members:[...members],active,distance:2.4,body});
  if(c==='Venti'){
-  const faruzan=inventory?.characters?.find(x=>x?.key==='Faruzan');
-  const f=(faruzan?.constellation??0)>=6?ready('faruzan','skill'):ready('faruzan','skill','skill,aim');
+  const faruzan=inventory?.characters?.find(x=>x?.key==='Faruzan'),cons=faruzan?.constellation??0;
   const albedo=members.includes('Albedo');
-  const situ=albedo?eq('albedo'): 'if .fischl.skill.ready { fischl skill; } else { '+ready('fischl','burst')+'} ';
-  const base=f+ready('faruzan','burst')+(albedo?situ+eq('bennett'):eq('bennett')+situ)+eq('venti');
-  return [
-   make('attack-long','Венти: три серии усиленных обычных','faruzan',base+'venti attack:5,dash,attack:5; '+ready('venti','skill')+'venti attack:5; '+ready('bennett','skill')+'delay(40); '),
-   make('attack-short','Венти: две серии усиленных обычных','faruzan',base+'venti attack:5,dash,attack:5; '+ready('bennett','skill')+'delay(120); '),
-  ];
+  // KQM Luna V gives a full three-string personal rotation, not the old
+  // arbitrary two-string short variant. With C6 Faruzan + Fischl, the exact
+  // sourced 20s profile already exists in sourced-venti-qa-20261226.mjs; do
+  // not let a shorter generated duplicate bypass its mandatory Q evidence.
+  if(!albedo&&cons>=6)return [];
+  // Same KQM section also provides the pre-C6 Fischl and both Albedo orders.
+  // Preserve those supported fallback rosters, but use their stated action
+  // order and Faruzan's actual 20s Q cooldown. Dynamic idle is elapsed time,
+  // not extra attacks or damage. All three essential Q must cast each round.
+  const f=(cons>=6?'faruzan skill; ':'faruzan skill,aim; ')+ready('faruzan','burst');
+  const b=eq('bennett'),v=eq('venti'),norm='venti attack:5,dash,attack:5,skill,attack:5; ';
+  const a=cons>=6?'albedo skill; if .albedo.burst.ready { albedo burst; } else { albedo attack:2; } ':'albedo skill,attack; ';
+  const oz='if .fischl.skill.ready { fischl skill; } else { fischl burst; } ';
+  const start=albedo&&cons<2?'albedo':'faruzan';
+  const sequence=albedo?(cons<2?a+f:f+a)+b+v+'bennett skill; '+norm
+    :f+b+oz+v+norm+'bennett skill,attack:2; ';
+  const result=make('attack-sustained','Венти: цикл KQM с полной ультой',start,
+    'let cycleStart=f(); '+sequence+'let cycleElapsed=f()-cycleStart; if cycleElapsed<1200 { wait(1200-cycleElapsed); }');
+  return [{...result,requiredBursts:{Venti:1,Faruzan:1,Bennett:1},
+    description:'Порядок действий KQM (Луна V). Венти, Фарузан и Беннет должны использовать ульту в каждом круге; остаток 20 секунд до следующей ульты Фарузан учитывается как ожидание.'}];
  }
  if(members.includes('Chongyun')){
   const base=eq('chongyun')+eq('aino')+'aino attack; '+ready('lanyan','skill','skill,skill')+ready('lanyan','burst')+eq('kaeya');

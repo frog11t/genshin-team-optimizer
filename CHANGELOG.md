@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.1.7-beta
+- Added source-backed rotations and improved team, weapon and artifact search.
+- Fixed verified character, constellation, energy and damage calculation bugs.
+- Added separate conditional support-constellation diagnostics; clarified artifact icons and damage details.
+
 ## v0.1.6-beta
 - Added source-backed rotations and fixed verified character, energy and terminal-damage calculation bugs.
 

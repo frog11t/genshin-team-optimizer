@@ -7,12 +7,17 @@ import { ENGINE_CARRIES } from './engine-catalog.mjs'
 import {expandedPersonalCarries} from './expanded-personal-packs.mjs'
 // Specific source pages verified during the December 26 QA. Never fetch at runtime.
 const additionalVerifiedSources=new Set([
+  "https://gscouter.net/teams/jean-furina-yelan-fischl",
+  "https://gscouter.net/teams/bennett-furina-jean-yelan",
+  "https://gscouter.net/teams/jean-furina-yelan-candace",
+  "https://www.prydwen.gg/genshin-impact/characters/raiden-shogun",
   'https://gscouter.net/teams/wriothesley-furina-escoffier-citlali',
   'https://sites.google.com/view/childeguide/teams/freeze-furina/citlali',
   'https://sites.google.com/view/childeguide/teams/freeze-vodyanitsa/rosaria',
   'https://gamewith.net/genshin-impact/article/show/72186',
   'https://gamewith.net/genshin-impact/article/show/72975',
   'https://gamewith.net/genshin-impact/article/show/73615',
+  'https://gamewith.net/genshin-impact/article/show/78076',
   'https://mobalytics.gg/genshin-impact/characters/varka-build-guide',
   'https://mobalytics.gg/genshin-impact/characters/lohen-build-guide',
 ])
@@ -86,18 +91,66 @@ export function sourcedRosters(carry,characters) {
   .map(rows=>rows.filter(row=>eligibleProfile(row,owned))).filter(rows=>rows.length)
   .map(rows=>({members:[...rows[0].members],source:rows[0].link,sourceProfiles:rows.length,role:rows.some(r=>r.role==='main')?'main':'driver'}))
 }
-export function builtinRotations(inventory,members,_loadout){
- if(!Array.isArray(members)||members.length!==4||new Set(members).size!==4||members.some(k=>!own(k)))return []
- const owned=ownedConstellations(inventory?.characters)
- const [carry]=members, rows=byCarry.get(carry)?.get(rosterName(members))??[]
- return rows.filter(row=>eligibleProfile(row,owned)).map(r=>({
+// One formatter for both valid and explicitly conditional authored profiles.
+// Do not mutate the user's actual inventory, or promote a conditional row
+// to the normal source set because its required constellation is hypothetical.
+const builtinProfile=(r,owned)=>({
    id:'source-'+r.id, label:r.title??('Ротация KQM Sim DB · '+r.author), members:[...r.members],
    active:r.active, body:r.body, kind:'curated', source:r.link, sourceAuthor:r.author,carryRole:r.role,
    distance:r.distance??2.4, ...(Number.isInteger(r.settleFrames)&&r.settleFrames>=0&&r.settleFrames<=180?{settleFrames:r.settleFrames}:{}),
    ...(r.requiredBursts?{requiredBursts:r.requiredBursts}:{}),
+   ...(Number.isInteger(r.maxRounds)&&r.maxRounds>=2&&r.maxRounds<=12?{maxRounds:r.maxRounds}:{}),
+   ...(r.id==='cycle2-sige-furina-xl-bennett'&&r.terminalBurstConstellation===true?{terminalConstellation:owned?.get('Sigewinne')??0}:{}),
    ...(r.gearCoverage==='all-drafts'?{gearCoverage:r.gearCoverage}:{}),
    steps:r.moves.map(x=>({character:x[0],actions:x[1]})),
    instructions:'Последовательность адаптирована из указанного источника; расчёт использует экипировку и параметры твоего отряда.',
    description:r.description??'Локально проверенный по двум кругам сценарий из открытого источника. Не замер в игре, эффекты контролируются симуляцией.',
- }))
+ })
+export function builtinRotations(inventory,members,_loadout){
+ if(!Array.isArray(members)||members.length!==4||new Set(members).size!==4||members.some(k=>!own(k)))return []
+ const owned=ownedConstellations(inventory?.characters)
+ const [carry]=members, rows=byCarry.get(carry)?.get(rosterName(members))??[]
+ return rows.filter(row=>eligibleProfile(row,owned)).map(r=>builtinProfile(r,owned))
+}
+
+// A conditional source may miss ally constellation requirements ONLY. The
+// selected character must satisfy its own requirements; missing characters
+// and malformed/non-roster requirements are not hypothetical teams.
+function unmetAllyRequirements(row,owned){
+ if(!owned||!row.members.every(c=>owned.has(c)))return []
+ const required=Object.entries(row.requiresConstellations??{})
+ if(required.some(([c,min])=>!row.members.includes(c)||!Number.isInteger(min)||min<1||min>6))return []
+ const unmet=required.filter(([c,min])=>(owned.get(c)??0)<min)
+ if(unmet.some(([c])=>c===row.members[0]))return []
+ return unmet.map(([character,required])=>({character,current:owned.get(character)??0,required}))
+}
+const conditionalMetadata=(row,unmet)=>({
+ conditional:true,intendedSourceValid:false,
+ requiredConstellations:{...row.requiresConstellations},
+ unmetConstellations:unmet,
+})
+export function conditionalSourcedRosters(carry,characters){
+ const owned=ownedConstellations(characters)
+ if(!owned)return []
+ return [...(byCarry.get(carry)?.values()??[])].flatMap(rows=>{
+  const matches=rows.map(row=>({row,unmet:unmetAllyRequirements(row,owned)})).filter(x=>x.unmet.length)
+  if(!matches.length)return []
+  const first=matches[0].row
+  return [{members:[...first.members],source:first.link,sourceProfiles:matches.length,
+   role:matches.some(x=>x.row.role==='main')?'main':'driver',
+   conditional:true,intendedSourceValid:false,
+   unmetProfiles:matches.map(({row,unmet})=>({id:'source-'+row.id,source:row.link,
+    ...conditionalMetadata(row,unmet)})),
+  }]
+ })
+}
+export function conditionalBuiltinRotations(inventory,members,_loadout){
+ if(!Array.isArray(members)||members.length!==4||new Set(members).size!==4||members.some(k=>!own(k)))return []
+ const owned=ownedConstellations(inventory?.characters)
+ if(!owned)return []
+ const [carry]=members,rows=byCarry.get(carry)?.get(rosterName(members))??[]
+ return rows.flatMap(row=>{
+  const unmet=unmetAllyRequirements(row,owned)
+  return unmet.length?[{...builtinProfile(row,owned),...conditionalMetadata(row,unmet)}]:[]
+ })
 }

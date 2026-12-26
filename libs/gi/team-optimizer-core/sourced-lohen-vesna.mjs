@@ -28,7 +28,7 @@ const vesnaStance='if .vesna.skill.ready { vesna skill:3; '
  +'if .vesna.burst.ready { vesna burst,skill; } else { '+vPair+e('vesna')+'} '
  +vPair+e('vesna')+vPair+e('vesna')+'} delay(90); '
 const stellarSwirl=waitReady('odette',[70,90,120])
- +'if i==1 && .odette.burst.ready { odette burst; '+e('odette')+'} else { '+e('odette','skill:2')+'} '
+ +'if (i==1 || i==3 || i==5) && .odette.burst.ready { odette burst; '+e('odette')+'} else { '+e('odette','skill:2')+'} '
  +e('travelercryo')+'if i>0 { travelercryo attack,charge; } '+q('travelercryo')
  +e('vodyanitsa')+vesnaStance
 
@@ -38,7 +38,7 @@ export const lohenVesnaSourceRows=Object.freeze([
   ['Mona','E → Q по готовности → N1'],['Lohen','E → две N1C → Q или усиленное E → 4 N1C → E → 5 N1C → E'],
  ]),
  row('guide-vesna-odette-travelercryo-vodyanitsa','Vesna Odette TravelerCryo Vodyanitsa'.split(' '),'odette',vesnaTeam,'KQM и Icy Veins — адаптация','Звёздное рассеивание Весны: Одетта, Крио Путешественник и Водяница',stellarSwirl,[
-  ['Odette','Два E; со второго круга Q вместо первого E, если готов'],
+  ['Odette','Два E; каждый чётный круг Q вместо первого E, если готов'],
   ['TravelerCryo','E → N1C (кроме первого круга) → Q по готовности'],
   ['Vodyanitsa','E непосредственно перед Весной'],
   ['Vesna','E → два усиленных E → Q и E по готовности → серии N1C для накопления ресурса и усиленных E'],

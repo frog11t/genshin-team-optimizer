@@ -73,7 +73,7 @@ test('actual registered Skirk profile enumeration is covered on verified exact g
  assert.equal(plan.requests.length,plan.stats.profiles-1)
 })
 
-async function mockServer({allNewFail=false,resourceBlocked=false}={}){
+async function mockServer({allNewFail=false,resourceBlocked=false,flippedRole=false}={}){
  const base=profile('base',1)
  const profiles=[base,...Array.from({length:24},(_,i)=>profile('new'+(i+1),i+2))]
  const gear={
@@ -92,10 +92,15 @@ async function mockServer({allNewFail=false,resourceBlocked=false}={}){
    calls.push({args,next,id})
    if(id!=='base'&&resourceBlocked)return {resourceBlocked:true,reason:'fixture RAM unavailable'}
    if(id!=='base'&&allNewFail)return {supported:false,reason:'new fixture failed'}
-   if(id==='new24'&&args.iterations===96)return {supported:false,reason:'strict proof failed'}
+   if(id==='new24'&&args.iterations===96&&!flippedRole)return {supported:false,reason:'strict proof failed'}
    const dps=id==='new24'?160:id==='new17'?155:id==='new23'?145:next?125:100
    const pk=id==='new24'?240:id==='new23'?235:id==='new17'?180:next?150:120
-   return simulation(args.fixedProfile,args.iterations,dps,pk)
+   const result=simulation(args.fixedProfile,args.iterations,dps,pk)
+   if(flippedRole){
+    result.method='gcsim'
+    if(id==='new24'&&args.iterations===96)result.memberDps={[carry]:dps*.2,Bennett:dps*.025,Furina:dps*.75,Jean:dps*.025}
+   }
+   return result
   }
  }
  const teams={findTeams:()=>({teams:[{members,roles:{},priority:0}],warnings:[]})}
@@ -153,4 +158,16 @@ test('memory pressure during the added final sweep preserves earlier verified re
  assert.equal(output.meta.finalRotationSweep.resourceBlocked,24)
  assert.equal(output.results[0].rotation.id,'base')
  assert.equal(output.results[0].simulation.iterations,96)
+})
+
+test('a fully confirmed role flip during the primary final sweep reaches only the appropriate secondary tab',async()=>{
+ const {output,calls}=await mockServer({flippedRole:true})
+ assert.ok(calls.some(c=>c.id==='new24'&&c.args.iterations===24))
+ assert.ok(calls.some(c=>c.id==='new24'&&c.args.iterations===96))
+ assert.equal(output.results[0].rotation.id,'new17')
+ assert.ok(![...output.results,...output.additionalResults].some(r=>r.rotation.id==='new24'))
+ const other=output.otherCarryResults.find(r=>r.rotation.id==='new24')
+ assert.equal(other?.simulation.roundProof.qualifiedTrials,96)
+ assert.equal(other.highestDpsCharacter,'Furina')
+ assert.equal(output.meta.finalRotationSweep.anchors[0].profiles.find(p=>p.id==='new24').confirmation,'confirmed')
 })

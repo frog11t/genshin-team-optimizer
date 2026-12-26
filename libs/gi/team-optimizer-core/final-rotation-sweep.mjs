@@ -2,10 +2,12 @@
 // estimates or 24-run samples are published as final DPS.
 import {gearKey} from './equipped-baseline.mjs'
 import {rotationBehaviorKey} from './rotation-behavior.mjs'
+import {terminalSettlementFrames} from './terminal-settlement.mjs'
 
 export const finalTailPolicy=p=>{
  const dynamic=(p?.id==='nefer-two-swaps'||p?.id==='nefer-simple'||p?.customTail==='nefer-two-swaps')&&p?.body?.includes('nefer burst;')
- return dynamic?'30–55f':Number.isInteger(p?.settleFrames)&&p.settleFrames>0&&p.settleFrames<=180?p.settleFrames+'f':null
+ const tail=terminalSettlementFrames(p)
+ return dynamic?'30–55f':tail?tail+'f':null
 }
 export const finalRotationIdentity=(row,p=row.rotation)=>JSON.stringify([
  // A different actual actor order changes the native configuration; do not

@@ -16,6 +16,11 @@ const slots = { flower:'Цветок', plume:'Перо', sands:'Часы', goble
 const names = {"char":{"KamisatoAyaka":"Аяка","Jean":"Джинн","TravelerM":"Итэр","Lisa":"Лиза","TravelerF":"Люмин","Barbara":"Барбара","Kaeya":"Кэйа","Diluc":"Дилюк","Razor":"Рэйзор","Amber":"Эмбер","Venti":"Венти","Xiangling":"Сян Лин","Beidou":"Бэй Доу","Xingqiu":"Син Цю","Xiao":"Сяо","Ningguang":"Нин Гуан","Klee":"Кли","Zhongli":"Чжун Ли","Fischl":"Фишль","Bennett":"Беннет","Tartaglia":"Тарталья","Noelle":"Ноэлль","Qiqi":"Ци Ци","Chongyun":"Чун Юнь","Ganyu":"Гань Юй","Albedo":"Альбедо","Diona":"Диона","Mona":"Мона","Keqing":"Кэ Цин","Sucrose":"Сахароза","Xinyan":"Синь Янь","Rosaria":"Розария","HuTao":"Ху Тао","KaedeharaKazuha":"Кадзуха","Yanfei":"Янь Фэй","Yoimiya":"Ёимия","Thoma":"Тома","Eula":"Эола","RaidenShogun":"Райдэн","Sayu":"Саю","SangonomiyaKokomi":"Кокоми","Gorou":"Горо","KujouSara":"Сара","AratakiItto":"Итто","YaeMiko":"Яэ Мико","ShikanoinHeizou":"Хэйдзо","Yelan":"Е Лань","Kirara":"Кирара","Aloy":"Элой","Shenhe":"Шэнь Хэ","YunJin":"Юнь Цзинь","KukiShinobu":"Синобу","KamisatoAyato":"Аято","Collei":"Коллеи","Dori":"Дори","Tighnari":"Тигнари","Nilou":"Нилу","Cyno":"Сайно","Candace":"Кандакия","Nahida":"Нахида","Layla":"Лайла","Wanderer":"Странник","Faruzan":"Фарузан","Yaoyao":"Яо Яо","Alhaitham":"Аль-Хайтам","Dehya":"Дэхья","Mika":"Мика","Kaveh":"Кавех","Baizhu":"Бай Чжу","Lynette":"Линетт","Lyney":"Лини","Freminet":"Фремине","Wriothesley":"Ризли","Neuvillette":"Нёвиллет","Charlotte":"Шарлотта","Furina":"Фурина","Chevreuse":"Шеврёз","Navia":"Навия","Gaming":"Ка Мин","Xianyun":"Сянь Юнь","Chiori":"Тиори","Sigewinne":"Сиджвин","Arlecchino":"Арлекино","Sethos":"Сетос","Clorinde":"Клоринда","Emilie":"Эмилия","Kachina":"Качина","Kinich":"Кинич","Mualani":"Муалани","Xilonen":"Шилонен","Chasca":"Часка","Ororon":"Оророн","Mavuika":"Мавуика","Citlali":"Ситлали","LanYan":"Лань Янь","YumemizukiMizuki":"Мидзуки","Iansan":"Иансан","Varesa":"Вареса","Escoffier":"Эскофье","Ifa":"Ифа","Skirk":"Скирк","Dahlia":"Далия","Ineffa":"Инеффа","Lauma":"Лаума","Flins":"Флинс","Aino":"Айно","Nefer":"Нефер","Durin":"Дурин","Jahoda":"Ягода","Columbina":"Коломбина","Zibai":"Цзы Бай","Illuga":"Иллуги","Varka":"Варка","Lohen":"Лоэн","Linnea":"Линнея","Nicole":"Николь","Prune":"Прюн","Sandrone":"Сандроне","Mitya":"Митя","Valeriy":"Валерий","Vodyanitsa":"Водяница","Vesna":"Весна","Alyosha":"Алёша","Odette":"Одетта","TravelerAnemoF":"Люмин (Анемо)","TravelerGeoF":"Люмин (Гео)","TravelerElectroF":"Люмин (Электро)","TravelerDendroF":"Люмин (Дендро)","TravelerHydroF":"Люмин (Гидро)","TravelerPyroF":"Люмин (Пиро)","TravelerCryoF":"Люмин (Крио)","TravelerAnemoM":"Итэр (Анемо)","TravelerGeoM":"Итэр (Гео)","TravelerElectroM":"Итэр (Электро)","TravelerDendroM":"Итэр (Дендро)","TravelerHydroM":"Итэр (Гидро)","TravelerPyroM":"Итэр (Пиро)","TravelerCryoM":"Итэр (Крио)","Somnia":"Somnia"},"weapon":{"DullBlade":"Тупой меч","SilverSword":"Серебряный меч","CoolSteel":"Холодное лезвие","HarbingerOfDawn":"Предвестник зари","TravelersHandySword":"Меч путешественника","DarkIronSword":"Тёмный железный меч","FilletBlade":"Филейный нож","SkyriderSword":"Меч небесного всадника","FavoniusSword":"Меч Фавония","TheFlute":"Меч-флейта","SacrificialSword":"Церемониальный меч","RoyalLongsword":"Меч аристократов","LionsRoar":"Драконий рык","PrototypeRancour":"Прототип: Злоба","IronSting":"Стальное жало","BlackcliffLongsword":"Черногорский длинный меч","TheBlackSword":"Чёрный меч","TheAlleyFlash":"Вспышка во тьме","SwordOfDescension":"Меч нисхождения","FesteringDesire":"Осквернённое желание","AmenomaKageuchi":"Амэнома Кагэути","CinnabarSpindle":"Киноварное веретено","KagotsurubeIsshin":"Кагоцурубэ Иссин","SapwoodBlade":"Деревянный клинок","XiphosMoonlight":"Лунное сияние ксифоса","ToukabouShigure":"Токабо сигурэ","WolfFang":"Волчий клык","FinaleOfTheDeep":"Грандиозный финал глубин","FleuveCendreFerryman":"Перевозчик Флёв Сандр","TheDockhandsAssistant":"Верфь","SwordOfNarzissenkreuz":"Меч Нарциссенкрейца","SturdyBone":"Крепкая кость","FluteOfEzpitzal":"Флейта Эспицаль","CalamityOfEshu":"Бедствие Эшу","SerenitysCall":"Зов безмятежности","MoonweaversDawn":"Рассвет прядильщицы луны","HereticsMoltenBlade":"Расплавленный клинок еретика","Emberwell":"Источник пламени","NewBough":"Новая ветвь","SilverLight":"Серебряный свет","AquilaFavonia":"Меч Сокола","SkywardBlade":"Небесный меч","FreedomSworn":"Клятва свободы","SummitShaper":"Кромсатель пиков","PrimordialJadeCutter":"Драгоценный омут","MistsplitterReforged":"Рассекающий туман","HaranGeppakuFutsu":"Харан гэппаку фуцу","KeyOfKhajNisut":"Ключ Хадж-нисут","LightOfFoliarIncision":"Свет лиственного разреза","SplendorOfTranquilWaters":"Блеск тихих вод","UrakuMisugiri":"Ураку мисугири","Absolution":"Отпущение грехов","PeakPatrolSong":"Песнь патруля пиков","Azurelight":"Лазурное сияние","AthameArtis":"Атаме артис","LightbearingMoonshard":"Светоносный осколок луны","WhitelakeFrostfeather":"Морозное перо белого озера","ExaiphanesBlade":"Клинок озарения","BeyondTheChrysalis":"За пределами кокона","WasterGreatsword":"Двуручный меч богатыря","OldMercsPal":"Лучший друг наёмника","FerrousShadow":"Металлическая тень","BloodtaintedGreatsword":"Меч драконьей крови","WhiteIronGreatsword":"Меч из белого железа","DebateClub":"Дубина переговоров","SkyriderGreatsword":"Большой меч небесного всадника","FavoniusGreatsword":"Двуручный меч Фавония","TheBell":"Меч-колокол","SacrificialGreatsword":"Церемониальный двуручный меч","RoyalGreatsword":"Королевский двуручный меч","Rainslasher":"Дождерез","PrototypeArchaic":"Прототип: Архаичный","Whiteblind":"Белая тень","BlackcliffSlasher":"Черногорская бритва","SerpentSpine":"Меч драконьей кости","LithicBlade":"Каменный меч","SnowTombedStarsilver":"Заснеженное звёздное серебро","LuxuriousSeaLord":"Благодатный владыка вод","KatsuragikiriNagamasa":"Кацурагикири Нагамаса","MakhairaAquamarine":"Аквамарин Махайры","Akuoumaru":"Акуомару","ForestRegalia":"Регалия леса","MailedFlower":"Цветок в латах","TalkingStick":"Говорящая палица","TidalShadow":"Тень волны","UltimateOverlordsMegaMagicSword":"«Магический супермеч высшего владыки»","PortablePowerSaw":"Переносная мотопила","FruitfulHook":"Плодотворный крюк","EarthShaker":"Сотрясающий землю","FlameForgedInsight":"Выкованное пламенем озарение","MasterKey":"Мастер-ключ","ForgedByTheGoldenMelody":"Творение золотой мелодии","BladeOfAtonement":"Клинок искупления","SkywardPride":"Небесное величие","WolfsGravestone":"Волчья погибель","SongOfBrokenPines":"Песнь разбитых сосен","TheUnforged":"Некованый","RedhornStonethresher":"Краснорогий камнеруб","BeaconOfTheReedSea":"Маяк тростникового моря","Verdict":"Вердикт","FangOfTheMountainKing":"Клык Горного короля","AThousandBlazingSuns":"Тысяча ослепительных солнц","GestOfTheMightyWolf":"Подвиг могучего волка","ATeaspoonOfTranscendence":"Чайная ложка трансцендентности","BeginnersProtector":"Копьё новичка","IronPoint":"Железный наконечник","WhiteTassel":"Белая кисть","Halberd":"Алебарда Миллелита","BlackTassel":"Чёрная кисть","DragonsBane":"Гроза драконов","PrototypeStarglitter":"Прототип: Звёздный блеск","CrescentPike":"Пика полумесяца","BlackcliffPole":"Черногорская пика","Deathmatch":"Смертельный бой","LithicSpear":"Каменное копьё","FavoniusLance":"Копьё Фавония","RoyalSpear":"Королевское копьё","DragonspineSpear":"Копьё Драконьего хребта","KitainCrossSpear":"Крест-копьё Китаин","TheCatch":"«Улов»","WavebreakersFin":"Режущий волны плавник","Moonpiercer":"Пронзающий луну","MissiveWindspear":"Копьё послания ветров","BalladOfTheFjords":"Баллада фьордов","RightfulReward":"Справедливая награда","DialoguesOfTheDesertSages":"Диалог пустынных мудрецов","ProspectorsDrill":"Бур рудоискателя","MountainBracingBolt":"Крепящий горы шип","FootprintOfTheRainbow":"След радуги","TamayurateiNoOhanashi":"Тамаюратэй но оханаси","ProspectorsShovel":"Лопата старателя","SacrificersStaff":"Посох жертвующей","Frostbreath":"Морозное дыхание","SongOfTheVigil":"Песнь бдения","StaffOfHoma":"Посох Хомы","SkywardSpine":"Небесная ось","VortexVanquisher":"Покоритель вихря","PrimordialJadeWingedSpear":"Нефритовый коршун","CalamityQueller":"Усмиритель бед","EngulfingLightning":"Сияющая жатва","StaffOfTheScarletSands":"Посох алых песков","CrimsonMoonsSemblance":"Очертания алой луны","LumidouceElegy":"Элегия Люмидус","SymphonistOfScents":"Симфонист ароматов","FracturedHalo":"Расколотый ореол","BloodsoakedRuins":"Окровавленные руины","DisasterAndRemorse":"Бедствие и раскаяние","ApprenticesNotes":"Записи ученика","PocketGrimoire":"Карманный гримуар","MagicGuide":"Руководство по магии","ThrillingTalesOfDragonSlayers":"Эпос о драконоборцах","OtherworldlyStory":"Потусторонняя история","EmeraldOrb":"Изумрудный шар","TwinNephrite":"Парный нефрит","FavoniusCodex":"Кодекс Фавония","TheWidsith":"Песнь странника","SacrificialFragments":"Церемониальные мемуары","RoyalGrimoire":"Королевский гримуар","SolarPearl":"Солнечная жемчужина","PrototypeAmber":"Прототип: Янтарь","MappaMare":"Морской атлас","BlackcliffAgate":"Черногорский агат","EyeOfPerception":"Око сознания","WineAndSong":"Вино и песни","Frostbearer":"Плод вечной мерзлоты","DodocoTales":"Истории Додоко","HakushinRing":"Кольцо Хакусин","OathswornEye":"Око клятвы","WanderingEvenstar":"Скитающаяся звезда","FruitOfFulfillment":"Плод восполнения","SacrificialJade":"Жертвенный нефрит","FlowingPurity":"Сверкание чистых вод","BalladOfTheBoundlessBlue":"Песнь необъятной лазури","AshGravenDrinkingHorn":"Пепельный рог","WaveridingWhirl":"Вихрь на волнах","RingOfYaxche":"Кольцо Яшче","EtherlightSpindlelute":"Лютня ткача света","BlackmarrowLantern":"Фонарь чёрной сердцевины","DawningFrost":"Рассветный иней","ClashOfKings":"Игры королей","EchoesOfTheHeart":"Отголоски сердца","WintersHeavyHeart":"Застывшее сердце зимы","SkywardAtlas":"Небесный атлас","LostPrayerToTheSacredWinds":"Молитва святым ветрам","MemoryOfDust":"Память о пыли","JadefallsSplendor":"Великолепие лазурного свода","EverlastingMoonglow":"Вечное лунное сияние","KagurasVerity":"Истина кагура","AThousandFloatingDreams":"Сновидения тысячи ночей","TulaytullahsRemembrance":"Воспоминания Тулайтуллы","CashflowSupervision":"Казначейский надзор","TomeOfTheEternalFlow":"Обряд вечного течения","CranesEchoingCall":"Звонкий клич журавля","SurfsUp":"Лови волну","StarcallersWatch":"Бдение взывающего к звёздам","SunnyMorningSleepIn":"Сон солнечным утром","VividNotions":"Переливающиеся чаяния","NightweaversLookingGlass":"Зеркало прядильщицы ночи","ReliquaryOfTruth":"Шкатулка истин","NocturnesCurtainCall":"Вызов ноктюрна","AngelosHeptades":"Гептада ангела","HymnOfTheMaelstrom":"Ода водоворота","StarsealedEdict":"Звёздный указ","HuntersBow":"Лук охотника","SeasonedHuntersBow":"Лук опытного охотника","RavenBow":"Лук ворона","SharpshootersOath":"Клятва стрелка","RecurveBow":"Изогнутый лук","Slingshot":"Рогатка","Messenger":"Посыльный","FavoniusWarbow":"Боевой лук Фавония","TheStringless":"Бесструнный","SacrificialBow":"Церемониальный лук","RoyalBow":"Королевский лук","Rust":"Ржавый лук","PrototypeCrescent":"Прототип: Полумесяц","CompoundBow":"Составной лук","BlackcliffWarbow":"Черногорский боевой лук","TheViridescentHunt":"Зелёный лук","AlleyHunter":"Охотник во тьме","FadingTwilight":"Гаснущие сумерки","MitternachtsWaltz":"Вальс Нирваны Ночи","WindblumeOde":"Ода анемонии","Hamayumi":"Хамаюми","Predator":"Хищник","MouunsMoon":"Луна Моун","KingsSquire":"Приближённый короля","EndOfTheLine":"Иссушитель","IbisPiercer":"Клюв ибиса","ScionOfTheBlazingSun":"Наследник слепящего солнца","SongOfStillness":"Мелодия покоя","Cloudforged":"Выкованный из облаков","RangeGauge":"Дальномер","FlowerWreathedFeathers":"Украшенные цветами перья","ChainBreaker":"Разбивающий цепи","SequenceOfSolitude":"Каденция одиночества","SnareHook":"Крюк силка","RainbowSerpentsRainBow":"Струны дождя радужного змея","JadeVista":"Поникшая артемизия","CovenantOfFrostAndSnow":"Завет льда и снега","BreezeborneRefrain":"Напевы нежного ветра","SkywardHarp":"Небесное крыло","AmosBow":"Лук Амос","ElegyForTheEnd":"Элегия погибели","PolarStar":"Полярная звезда","AquaSimulacra":"Аква симулякрум","ThunderingPulse":"Громовой пульс","HuntersPath":"Охотничья тропа","TheFirstGreatMagic":"Первый великий фокус","SilvershowerHeartstrings":"Сердечные струны дождя","AstralVulturesCrimsonPlumage":"Алое перо звёздного грифа","TheDaybreakChronicles":"Хроники рассвета","GoldenFrostboundOath":"Золотая клятва льда","QuantumCatalyst":"Quantum Cat-alyst"},"set":{"ResolutionOfSojourner":"Решимость временщика","BraveHeart":"Душа храбреца","DefendersWill":"Воля защитника","TinyMiracle":"Маленькое чудо","Berserker":"Берсерк","MartialArtist":"Воин","Instructor":"Инструктор","Gambler":"Азартный игрок","TheExile":"Изгнанник","Adventurer":"Искатель приключений","LuckyDog":"Везунчик","Scholar":"Учёный","TravelingDoctor":"Целитель","BlizzardStrayer":"Заблудший в метели","Thundersoother":"Усмиряющий гром","Lavawalker":"Ступающий по лаве","MaidenBeloved":"Возлюбленная юная дева","GladiatorsFinale":"Конец гладиатора","ViridescentVenerer":"Изумрудная тень","WanderersTroupe":"Странствующий ансамбль","ThunderingFury":"Громогласный рёв ярости","CrimsonWitchOfFlames":"Горящая алая ведьма","NoblesseOblige":"Церемония древней знати","BloodstainedChivalry":"Рыцарь крови","PrayersForIllumination":"Шаман огня","PrayersForDestiny":"Шаман воды","PrayersForWisdom":"Шаман молнии","PrayersToSpringtime":"Шаман льда","ArchaicPetra":"Архаичный камень","RetracingBolide":"Встречная комета","HeartOfDepth":"Сердце глубин","TenacityOfTheMillelith":"Стойкость Миллелита","PaleFlame":"Бледный огонь","ShimenawasReminiscence":"Воспоминания Симэнавы","EmblemOfSeveredFate":"Эмблема рассечённой судьбы","HuskOfOpulentDreams":"Кокон сладких грёз","OceanHuedClam":"Моллюск морских красок","VermillionHereafter":"Киноварное загробье","EchoesOfAnOffering":"Отголоски подношения","DeepwoodMemories":"Воспоминания дремучего леса","GildedDreams":"Позолоченные сны","DesertPavilionChronicle":"Хроники Чертогов в пустыне","FlowerOfParadiseLost":"Цветок потерянного рая","NymphsDream":"Сон нимфы","VourukashasGlow":"Сияние Вурукаши","MarechausseeHunter":"Охотник Сумеречного двора","GoldenTroupe":"Золотая труппа","SongOfDaysPast":"Песнь былых времён","NighttimeWhispersInTheEchoingWoods":"Ночной шёпот в Лесу откликающегося эха","FragmentOfHarmonicWhimsy":"Фрагмент гармонической фантазии","UnfinishedReverie":"Незаконченные грёзы","ScrollOfTheHeroOfCinderCity":"Свиток героя сожжённого города","ObsidianCodex":"Обсидиановый фолиант","LongNightsOath":"Клятва долгой ночи","FinaleOfTheDeepGalleries":"Финал галерей глубин","NightOfTheSkysUnveiling":"Ночь открытия неба","SilkenMoonsSerenade":"Серенада шёлковой луны","AubadeOfMorningstarAndMoon":"Рассветная песнь звезды и луны","ADayCarvedFromRisingWinds":"День восходящих ветров","CelestialGift":"Дар небес","DisenchantmentInDeepShadow":"Застывшее в тени разочарование","ScarletProof":"Багряное доказательство","HeartOfTheFurnace":"Сердце горна"}}
 const label = (dict,k) => dict[k] || k || '—'
 names.char.Anastasya='Анастасия (Царица)'
+// Official v7.3 RU names, independent of whether a local portrait/icon is available.
+// https://genshin.hoyoverse.com/ru/news/detail/168359
+names.char.Danica='Даника'
+Object.assign(names.weapon,{BlazingLionfang:'Пламенный клык льва',Silverdawn:'Серебряный рассвет',TorrentsOfSpring:'Вешнее половодье'})
+Object.assign(names.set,{EpochalAdvent:'Эпохальное пришествие',EmpyreanSojourn:'Эмпирейское бытие'})
 const travelerLabels={TravelerAnemo:'Анемо',TravelerGeo:'Гео',TravelerElectro:'Электро',TravelerDendro:'Дендро',TravelerHydro:'Гидро',TravelerPyro:'Пиро',TravelerCryo:'Крио'}
 const travelerAlias=/^Traveler(?:(?:Anemo|Geo|Electro|Dendro|Hydro|Pyro|Cryo))?[FM]?$/
 for(const [key,element] of Object.entries(travelerLabels)) names.char[key]='Путешественник · '+element
@@ -35,9 +40,25 @@ function assetBadge(asset,kind,title,fallback='·',rank){
  if(Number.isInteger(rank)&&rank>=1&&rank<=5)box.dataset.rarity=rank
  if(typeof asset!=='string'||!/^[A-Za-z0-9_][A-Za-z0-9_.-]+\.(png|webp|jpg)$/.test(asset)||asset.includes('..'))return box
  const img=el('img');img.alt='';img.decoding='async';img.loading='lazy';img.dataset.kind=kind
- box.classList.add('with-image')
- img.addEventListener('error',()=>{img.remove();box.classList.remove('with-image')},{once:true})
- img.src='./media/'+asset;box.append(img)
+ // Keep the placeholder visible until the image really loads. A temporary
+ // loopback outage (e.g. during a restart) must not permanently remove icons.
+ const url='./media/'+asset,retryDelays=[300,1000,3000,7000]
+ let retry=0,timer=null
+ img.addEventListener('load',()=>{
+  if(timer!==null){clearTimeout(timer);timer=null}
+  box.classList.add('with-image')
+ })
+ img.addEventListener('error',()=>{
+  box.classList.remove('with-image')
+  if(timer!==null)return
+  if(retry>=retryDelays.length){img.remove();return}
+  const delay=retryDelays[retry++]
+  timer=setTimeout(()=>{
+   timer=null
+   if(img.isConnected)img.src=url+'?icon-retry='+retry
+  },delay)
+ })
+ box.append(img);img.src=url
  return box
 }
 const portrait=k=>assetBadge(portraitAsset(k),'portrait',nameOf(k),k?nameOf(k).slice(0,1):'·')
@@ -215,7 +236,7 @@ function pickCarry(key){
 function renderCarryChoices(){
  paintPortraitChoices(carryChoiceGrid,$('carry'),carryFilter.value,pickCarry,key=>{
   const mode=carryMode(key)
-  return mode==='manual'?'Своя ротация':mode==='unavailable'&&caps?'Нет модели':''
+  return mode==='manual'?'Своя ротация':mode==='conditional'?'Условные ротации':mode==='unavailable'&&caps?'Нет модели':''
  })
 }
 carryTrigger.onclick=()=>{
@@ -319,7 +340,7 @@ function createTeamTabResultCache({
   // Old compact snapshots can lack the contract entirely. Keep them on disk
   // but do not claim they belong to either proof mode.
   if(strict!==true)return null
-  if(!completeTeamResultProof(out,true))return null
+  if(!completeTeamResultProof(out)||!completeTeamResultProof(out,true)&&!historyConditionalRows(out).length)return null
   return build.endsWith(strictSuffix)?build:build+strictSuffix
  }
  function persist(diskKeys=[],migrationKeys=[]){
@@ -491,21 +512,24 @@ function createTeamTabResultCache({
  }
  function compactHistory(out,withDetail=false){
   const pick=(o,keys)=>Object.fromEntries(keys.flatMap(k=>o?.[k]===undefined?[]:[[k,o[k]]]))
-  const rotation=r=>r&&pick(r,['id','baseId','label','description','body','source','sourceUrl','author','distance','mode','kind','generated','members','instructions','active','carryRole','sourceProfile'])
-  const compactSim=s=>s&&({...pick(s,['supported','method','dps','damage','rounds','iterations','duration','seed','profileId','targetLevel','targetResistance','memberDps','burstCasts','sampleBurstVariants','roundProof','tailWaitPolicy']),
+  const rotation=r=>r&&pick(r,['id','baseId','label','description','body','source','sourceUrl','author','distance','mode','kind','generated','members','instructions','active','carryRole','sourceProfile','requiresConstellations','requiredConstellations','conditional','unmetConstellations','intendedSourceValid'])
+  const compactSim=s=>s&&({...pick(s,['supported','reasonCode','reason','method','dps','damage','rounds','iterations','duration','seed','profileId','targetLevel','targetResistance','memberDps','burstCasts','sampleBurstVariants','roundProof','tailWaitPolicy']),
    cumulativePeak:pick(s.cumulativePeak,['dps','atSeconds','fromSeconds','stepSeconds']),rotation:rotation(s.rotation),
    ...(withDetail&&s.detail?.version===1&&s.detail.ensemble?.scope==='ensemble'?
      {detail:{version:1,ensemble:s.detail.ensemble,sample:null}}:{})})
   const weapon=w=>w&&typeof w==='object'?pick(w,['id','key','name','ascension','refinement','level','rarity','location']):w
-  const artifact=a=>a&&typeof a==='object'?pick(a,['id','setKey','slotKey','mainStatKey','rarity','level','substats','location']):a
+  const artifact=a=>a&&typeof a==='object'?pick(a,['id','setKey','slotKey','mainStatKey','rarity','level','substats','totalRolls','unactivatedSubstats','location']):a
   const projectGear=g=>({...pick(g,['weaponId','artifactIds','uncreditedSet']),weapon:weapon(g.weapon),
    artifacts:Array.isArray(g.artifacts)?g.artifacts.map(artifact):Object.fromEntries(Object.entries(g.artifacts||{}).map(([k,a])=>[k,artifact(a)]))})
   const row=r=>({...pick(r,['members','historyRosterOrder','displayObjective','specialLabel','gearSource','offSetUpgrade','carryRole','rankedCarryRole','highestDpsCharacter','selectedCharacterDps','highestCharacterDps']),
    rotation:rotation(r.rotation),simulation:compactSim(r.simulation),assignments:Object.fromEntries(Object.entries(r.assignments||{}).filter(([,g])=>g).map(([k,g])=>[k,projectGear(g)])),
    ...(r.simplerRotation?{simplerRotation:{...pick(r.simplerRotation,['easeReason']),rotation:rotation(r.simplerRotation.rotation),simulation:compactSim(r.simplerRotation.simulation)}}:{})})
   const pack=r=>({...row(r),...(r.metricLeaders?{metricLeaders:Object.fromEntries(Object.entries(r.metricLeaders).map(([k,a])=>[k,row(a)]))}:{})})
-  const finalRotationSweep=historySweepSummary(out.meta?.finalRotationSweep)
-  return {results:out.results.map(pack),additionalResults:list(out.additionalResults).map(pack),...(Array.isArray(out.otherCarryResults)?{otherCarryResults:out.otherCarryResults.map(pack)}:{}),
+  const conditional=r=>({...row(r),conditional:true,intendedSourceValid:false,
+   requiredConstellations:r.requiredConstellations,unmetConstellations:r.unmetConstellations,simulation:{supported:false,conditional:true,intendedSourceValid:false,reasonCode:r.simulation.reasonCode,requiredConstellations:r.requiredConstellations,unmetConstellations:r.unmetConstellations,
+    diagnostic:compactSim(r.simulation?.diagnostic)}})
+  const finalRotationSweep=historySweepSummary(out.meta?.finalRotationSweep),conditionalHistory=Array.isArray(out.conditionalResults)?historyConditionalRows(out):[]
+  return {results:out.results.map(pack),additionalResults:list(out.additionalResults).map(pack),...(Array.isArray(out.otherCarryResults)?{otherCarryResults:out.otherCarryResults.map(pack)}:{}),...(conditionalHistory.length?{conditionalResults:conditionalHistory.map(conditional)}:{}),
    meta:{...pick(out.meta,['objective','rounds','targetLevel','targetResistance','freezable','teamCandidates','rostersConfirmed','searchContext','rvCalibration','nativeRoundProof','historyTopFive','roleTabsVersion']),
     ...(finalRotationSweep?{finalRotationSweep}:{}),historyCompact:true}}
  }
@@ -530,11 +554,11 @@ function createTeamTabResultCache({
   }
   // The five highest peaks can belong to entirely different teams than the five
   // best averages. Retain the union once; each history view still displays five.
-  const results=topFive(objective),otherCarryResults=[...topFive(objective,offGroups,offSeen),...topFive(other,offGroups,offSeen)],first=results[0]??otherCarryResults[0]
+  const results=topFive(objective),otherCarryResults=[...topFive(objective,offGroups,offSeen),...topFive(other,offGroups,offSeen)],conditionalResults=Array.isArray(out.conditionalResults)?historyConditionalRows(out):[],first=results[0]??otherCarryResults[0]??conditionalResults[0]
   if(!first)return false
   const {finalRotationSweep:liveSweep,...otherMeta}=out.meta??{}
   const finalRotationSweep=historySweepSummary(liveSweep)
-  let cached={results,additionalResults:topFive(other),...(Array.isArray(out.otherCarryResults)?{otherCarryResults}:{}),meta:{...otherMeta,...(finalRotationSweep?{finalRotationSweep}:{}),historyTopFive:true},warnings:out.warnings}
+  let cached={results,additionalResults:topFive(other),...(Array.isArray(out.otherCarryResults)?{otherCarryResults}:{}),...(conditionalResults.length?{conditionalResults}:{}),meta:{...otherMeta,...(finalRotationSweep?{finalRotationSweep}:{}),historyTopFive:true},warnings:out.warnings}
   const team=Array.isArray(first.members)?first.members.slice(0,4).map(k=>typeof k==='string'?k:k?.key).filter(k=>typeof k==='string'&&k.length<=120):[]
   const scope=decodeRecentKey(id)
   const pins=Array.isArray(rawPins)&&rawPins.length===3&&rawPins.every(x=>typeof x==='string'&&x.length<=120)?rawPins.slice():null
@@ -659,7 +683,7 @@ function changeTeamResultDraft(){
  }
  recoverPreviousTeamResult()
 }
-function clearResult(){if(teamRenderedKey)saveVisibleGoView(null);teamRenderedKey=null;$('start').textContent='Оптимизировать отряд';lastResults=null;$('results').replaceChildren();$('result-ranking')?.remove();$('result-role-tabs')?.remove();$('results').removeAttribute('role');$('results').removeAttribute('aria-labelledby');$('result-area').hidden=true;$('save').hidden=true;$('show-more').hidden=true;$('show-more').onclick=null;$('job-progress').hidden=true}
+function clearResult(){if(teamRenderedKey)saveVisibleGoView(null);teamRenderedKey=null;$('start').textContent='Оптимизировать отряд';lastResults=null;$('results').replaceChildren();$('conditional-results').replaceChildren();$('conditional-section').hidden=true;$('result-ranking')?.remove();$('result-role-tabs')?.remove();$('results').removeAttribute('role');$('results').removeAttribute('aria-labelledby');$('result-area').hidden=true;$('save').hidden=true;$('show-more').hidden=true;$('show-more').onclick=null;$('job-progress').hidden=true}
 function charKeys(){
  const keys=[...new Set((inventory?.characters||[]).map(c=>c.key).filter(k=>typeof k==='string'&&k))]
  const ownedTraveler=keys.some(k=>travelerAlias.test(k))
@@ -687,7 +711,22 @@ function accountAutomatic(k){
  const owned=new Map(inventory.characters.map(c=>[c?.key,Number.isInteger(c?.constellation)?c.constellation:0]))
  return rows.some(row=>row.members.every(x=>owned.has(x))&&Object.entries(row.requiresConstellations).every(([key,min])=>owned.get(key)>=min))
 }
-const carryMode=k=>!k?'empty':accountAutomatic(k)?'automatic':supportsManual(k)?'manual':'unavailable'
+function accountConditional(k){
+ if(!caps?.supportedCarries?.includes(k)||!Array.isArray(inventory?.characters))return false
+ const rows=caps.conditionalCarryOptions?.[k]
+ if(!Array.isArray(rows)||!rows.length)return false
+ const owned=new Map(inventory.characters.map(c=>[c?.key,Number.isInteger(c?.constellation)?c.constellation:0]))
+ return rows.some(row=>{
+  const min=row?.requiresConstellations, members=row?.members
+  if(!Array.isArray(members)||members.length!==4||members[0]!==k||new Set(members).size!==4||
+     !members.every(x=>typeof x==='string'&&owned.has(x))||!min||typeof min!=='object'||Array.isArray(min)||
+     !Object.entries(min).every(([key,v])=>members.includes(key)&&Number.isInteger(v)&&v>=0&&v<=6))return false
+  if(owned.get(k)<(min[k]??0))return false
+  return Object.entries(min).some(([key,v])=>key!==k&&owned.get(key)<v)
+ })
+}
+const carryMode=k=>!k?'empty':accountAutomatic(k)?'automatic':accountConditional(k)?'conditional':supportsManual(k)?'manual':'unavailable'
+const sourceSearchState=state=>state==='automatic'||state==='conditional'
 const manualActive=()=>$('mode').value==='manual'
 const fixedActive=()=>manualActive()||$('mode').value==='gear'
 function fillCarryOptions(current){
@@ -698,6 +737,7 @@ function fillCarryOptions(current){
   if(banned.has(o.value)){o.disabled=true;o.text+=' · исключён';continue}
   const mode=carryMode(o.value)
   if(mode==='manual')o.text+=' · своя ротация'
+  else if(mode==='conditional')o.text+=' · условные ротации'
   else if(mode==='unavailable'&&caps)o.text+=' · нет модели'
  }
  s.disabled=!eligible.length
@@ -709,11 +749,11 @@ function refreshCarryMode(){
   if(option.value==='manual'){option.disabled=!canManual;option.hidden=!canManual}
   else option.disabled=state==='manual'
  }
- mode.disabled=state!=='automatic'
+ mode.disabled=!sourceSearchState(state)
  mode.value=manual?'manual':automaticMode
  badge.hidden=!key||!caps
  badge.dataset.kind=manual?'manual':state
- badge.textContent=manual?(state==='manual'?'Нужна своя ротация':'Своя ротация'):({automatic:'Готовые ротации',unavailable:'Нет модели симулятора'}[state]||'')
+ badge.textContent=manual?(state==='manual'?'Нужна своя ротация':'Своя ротация'):({automatic:'Готовые ротации',conditional:'Условные ротации',unavailable:'Нет модели симулятора'}[state]||'')
  const text=$('manual-rotation')
  $('manual-setup').hidden=!manual;text.disabled=!manual;text.required=manual
  const draft=manual?manualDrafts.get(key)||'':''
@@ -733,7 +773,7 @@ function refreshManualActors(){
 }
 function refreshSearchState(){
  const carry=$('carry').value, state=carryMode(carry)
- const ready=!!caps?.mainDpsRequired&&!!inventory&&sharedInventoryFresh&&!!carry&&(manualActive()?supportsManual(carry)&&!!$('manual-rotation').value.trim():state==='automatic')
+ const ready=!!caps?.mainDpsRequired&&!!inventory&&sharedInventoryFresh&&!!carry&&(manualActive()?supportsManual(carry)&&!!$('manual-rotation').value.trim():sourceSearchState(state))
   && (!fixedActive()||locks.every(s=>s.value))
  $('start').disabled=!teamCapabilitiesSettled||!ready||!!running||!isLocal||localInventoryBusy||comparisonRunning||teamHistoryLoading
  refreshTeamRecent();renderComparisonQueueControls()
@@ -774,6 +814,35 @@ function refreshLocks(){
 let teamImportSequence=0,teamGoImport=null
 let sharedInventoryFresh=!embedded, sharedInventoryKey=null, goEchoSupported=false
 const teamInventoryBounds={characters:400,weapons:2500,artifacts:12000}
+// Mirror the core physical-inventory-index.mjs ID contract so import, UI
+// lookup, clipboard and native simulation identify the same owned pieces.
+function indexUiPhysicalItems(items,kind){
+ const explicit=new Set(),result=new Map(),ids=items.map(row=>{
+  const id=row.id
+  if(id==null||id==='')return null
+  if(typeof id!=='string'&&!(typeof id==='number'&&Number.isSafeInteger(id)))
+   throw Error('Некорректный ID предмета в экспорте: '+kind+'.')
+  const text=String(id)
+  if(explicit.has(text))throw Error('Неоднозначный ID в инвентаре: '+text+'. Переэкспортируй GOOD без повторных записей.')
+  explicit.add(text);return text
+ })
+ items.forEach((row,i)=>{
+  let id=ids[i]
+  if(id===null){id=kind+'@'+i;while(explicit.has(id)||result.has(id))id+='@'}
+  result.set(id,row)
+ })
+ return result
+}
+const uiPhysicalIndexes=new WeakMap()
+function uiInventoryIndexes(good){
+ if(!good)return {weapons:new Map(),artifacts:new Map()}
+ let indexes=uiPhysicalIndexes.get(good)
+ if(!indexes){
+  indexes={weapons:indexUiPhysicalItems(good.weapons,'weapon'),artifacts:indexUiPhysicalItems(good.artifacts,'artifact')}
+  uiPhysicalIndexes.set(good,indexes)
+ }
+ return indexes
+}
 function validateTeamInventory(good){
  if(!good||!Array.isArray(good.characters)||!Array.isArray(good.artifacts)||!Array.isArray(good.weapons))
   throw Error('Нужен полный экспорт GOOD: персонажи, оружие и артефакты.')
@@ -784,13 +853,22 @@ function validateTeamInventory(good){
  const key=x=>typeof x==='string'&&/^[A-Za-z][A-Za-z0-9]{0,119}$/.test(x)&&!['constructor','prototype'].includes(x)
  const plain=x=>x!==null&&typeof x==='object'&&!Array.isArray(x)
  const slot=new Set(['flower','plume','sands','goblet','circlet'])
- for(const c of good.characters)if(!plain(c)||!key(c.key))throw Error('Некорректная запись персонажа. Предыдущая база не изменена.')
+ const caps=[20,40,50,60,70,80,90]
+ for(const c of good.characters){
+  if(!plain(c)||!key(c.key))throw Error('Некорректная запись персонажа. Предыдущая база не изменена.')
+  if(!Number.isInteger(c.level)||c.level<1||c.level>100)throw Error('Некорректное поле: '+c.key+' level')
+  if(!Number.isInteger(c.ascension)||c.ascension<0||c.ascension>6)throw Error('Некорректное поле: '+c.key+' ascension')
+  if(c.ascension>0&&c.level<caps[c.ascension-1])throw Error('Уровень ниже заявленной фазы возвышения: '+c.key)
+  if(c.ascension<6&&c.level>caps[c.ascension])throw Error('Уровень выше заявленной фазы возвышения: '+c.key)
+ }
  for(const w of good.weapons)if(!plain(w)||!key(w.key))throw Error('Некорректная запись оружия. Предыдущая база не изменена.')
  for(const a of good.artifacts){
   if(!plain(a)||!key(a.setKey)||!slot.has(a.slotKey)||a.substats!==undefined&&
     (!Array.isArray(a.substats)||a.substats.length>8||a.substats.some(s=>!plain(s))))
    throw Error('Некорректная запись артефакта. Предыдущая база не изменена.')
  }
+ // Reject ambiguous physical identities before storing a selectable profile.
+ uiInventoryIndexes(good)
 }
 // Enforce the same strict-round receipt on first display and on hydration.
 function completeTeamResultProof(out,requireRanked=false){
@@ -831,9 +909,44 @@ function verifiedOtherCarryRow(row){
  const members=row.members.map(x=>typeof x==='string'?x:x?.key),dps=s.memberDps,leader=row.highestDpsCharacter,selected=members[0]
  return leader!==selected&&members.includes(leader)&&row.selectedCharacterDps===dps[selected]&&row.highestCharacterDps===dps[leader]&&members.every(k=>dps[k]<=dps[leader])
 }
+// Conditional source diagnostics are not verified roster measurements.
+// A missing constellation must belong to a supporting member, never the carry.
+function validConditionalRow(row){
+ if(row?.conditional!==true||row.intendedSourceValid!==false||row.simulation?.supported!==false||
+    !Array.isArray(row.members)||row.members.length!==4||!Array.isArray(row.unmetConstellations)||!row.unmetConstellations.length)return false
+ const members=row.members.map(x=>typeof x==='string'?x:x?.key)
+ if(members.some(k=>typeof k!=='string'||!k)||new Set(members).size!==4)return false
+ const unmet=row.unmetConstellations
+ return new Set(unmet.map(x=>x?.character)).size===unmet.length&&unmet.every(x=>members.slice(1).includes(x?.character)&&
+    Number.isInteger(x.current)&&Number.isInteger(x.required)&&x.current>=0&&x.required<=6&&x.current<x.required)
+}
+function conditionalRows(out){return list(out?.conditionalResults).filter(validConditionalRow)}
+// Diagnostic-only history may be retained independently, but only if the
+// nested run has the same complete strict evidence as a measured result.
+function historyConditionalRows(out){
+ return conditionalRows(out).filter(row=>{
+  const sim=row.simulation,rotation=row.rotation,members=memberKeys(row)
+  const req=row.requiredConstellations,unmet=row.unmetConstellations
+  if(!req||typeof req!=='object'||Array.isArray(req)||!Object.entries(req).every(([k,v])=>members.includes(k)&&Number.isInteger(v)&&v>=1&&v<=6)||
+     !unmet.every(x=>req[x.character]===x.required))return false
+  const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
+  if(sim.reasonCode!=='conditional-source-unmet'||sim.conditional!==true||sim.intendedSourceValid!==false||
+     !same(sim.unmetConstellations,unmet)||!same(sim.requiredConstellations,req)||
+     rotation?.kind!=='curated'||rotation.conditional!==true||rotation.intendedSourceValid!==false||
+     !same(rotation.unmetConstellations,unmet)||!same(rotation.requiredConstellations,req)||!completeTeamResultProof({results:[{...row,simulation:sim.diagnostic}]},true))return false
+  const weapons=new Set(),artifacts=new Set()
+  for(const k of members){
+   const g=row.assignments?.[k]
+   if(typeof g?.weaponId!=='string'||!g.weaponId||weapons.has(g.weaponId)||!Array.isArray(g.artifactIds)||g.artifactIds.length!==5)return false
+   weapons.add(g.weaponId)
+   for(const id of g.artifactIds){if(id===null)continue;if(typeof id!=='string'||!id||artifacts.has(id))return false;artifacts.add(id)}
+  }
+  return true
+ }).slice(0,10)
+}
 function validTeamSearchResponse(out){
- if(!Array.isArray(out?.results)||out.additionalResults!==undefined&&!Array.isArray(out.additionalResults)||out.otherCarryResults!==undefined&&!Array.isArray(out.otherCarryResults))return false
- const valid=row=>row&&typeof row==='object'&&Array.isArray(row.members)&&row.members.length===4&&
+ if(!Array.isArray(out?.results)||out.additionalResults!==undefined&&!Array.isArray(out.additionalResults)||out.otherCarryResults!==undefined&&!Array.isArray(out.otherCarryResults)||out.conditionalResults!==undefined&&!Array.isArray(out.conditionalResults))return false
+ const valid=row=>row&&typeof row==='object'&&row.conditional!==true&&Array.isArray(row.members)&&row.members.length===4&&
    new Set(row.members.map(x=>typeof x==='string'?x:x?.key)).size===4&&
    row.members.every(x=>typeof (typeof x==='string'?x:x?.key)==='string'&&!!(typeof x==='string'?x:x?.key))
  const current=Array.isArray(out.otherCarryResults)||out.meta?.roleTabsVersion===1
@@ -899,7 +1012,7 @@ function acceptInventory(good,key=JSON.stringify(['standalone',good]),profile=em
   refreshTeamRecent();if(!running&&sharedInventoryFresh&&!resumeVisibleGoView()&&!resumeStandaloneProfileView())recoverPreviousTeamResult()
  }).catch(()=>{if(historyToken===historyBindToken){teamHistoryLoading=false;refreshSearchState()}})
  const keys=charKeys()
- const pick=keys.includes('Nefer')?'Nefer':keys.find(k=>carryMode(k)==='automatic')||keys.find(k=>carryMode(k)==='manual')||keys[0]
+ const pick=keys.includes('Nefer')?'Nefer':keys.find(k=>carryMode(k)==='automatic')||keys.find(k=>carryMode(k)==='conditional')||keys.find(k=>carryMode(k)==='manual')||keys[0]
  options($('excluded'),keys,null,null);$('excluded-search').value='';for(const s of locks)s.replaceChildren()
  fillCarryOptions(pick);teamActiveCarry=$('carry').value;applyEnemyDefault()
  const ownedCount=keys.filter(k=>!travelerAlias.test(k)).length+Number(keys.some(k=>travelerAlias.test(k)))
@@ -1268,8 +1381,7 @@ function teamCopyLabel(dict,key,id){
  return typeof label==='string'?label.replace(/[\u0000-\u001f\u007f]+/g,' ').trim().slice(0,100):''
 }
 function teamCopyLoadout(row,members,inv){
- const weaponIndex=new Map((inv?.weapons??[]).filter(w=>w?.id).map(w=>[w.id,w]))
- const artifactIndex=new Map((inv?.artifacts??[]).filter(a=>a?.id).map(a=>[a.id,a]))
+ const {weapons:weaponIndex,artifacts:artifactIndex}=uiInventoryIndexes(inv)
  const charName=key=>teamCopyLabel(names.char,key)
  const signedStat=(key,value)=>[teamCopyLabel(statNames,key),Number.isFinite(value)?fmt(value,2)+(key?.endsWith('_')?'%':''):''].filter(Boolean).join(' ')
  const from=(owner,hero)=>owner&&owner!==hero&&charName(owner)?'снять с героя: '+charName(owner):''
@@ -1291,7 +1403,7 @@ function teamCopyLoadout(row,members,inv){
   const g=row.assignments?.[hero]
   lines.push('',charName(hero)||'Персонаж')
   if(!g){lines.push('Экипировка не назначена');continue}
-  const owned=weaponIndex.get(g.weaponId)
+  const owned=g.weaponId!=null?weaponIndex.get(String(g.weaponId)):undefined
   const weapon=g.weapon&&typeof g.weapon==='object'?{...owned,...g.weapon}:owned||{key:g.weapon}
   const weaponName=teamCopyLabel(names.weapon,weapon?.key||weapon?.name,g.weaponId)
   lines.push('Оружие: '+(weaponName||'не назначено')+(Number.isInteger(weapon?.refinement)?' R'+weapon.refinement:'')+(Number.isInteger(weapon?.level)?' · ур. '+weapon.level:'')+(from(weapon?.location,hero)?' · '+from(weapon.location,hero):''))
@@ -1299,7 +1411,7 @@ function teamCopyLoadout(row,members,inv){
    const entries=g.artifacts??{}
    const part=Array.isArray(entries)?entries.find(a=>a?.slotKey===slot):entries[slot]
    const id=typeof part==='string'?part:g.artifactIds?.[i]
-   const stored=artifactIndex.get(id)
+   const stored=id!=null?artifactIndex.get(String(id)):undefined
    const art=part&&typeof part==='object'?{...stored,...part}:stored
    if(!art){lines.push(slotName+': не назначен');continue}
    const set=teamCopyLabel(names.set,art.setKey,art.id||id)
@@ -1363,10 +1475,18 @@ function renderOffSetUpgrade(offer){
  block.append(relicIcon(a.setKey,a.slotKey,a.rarity),info)
  return block
 }
+// Old compact history omitted RV roll counts; restore metadata only from
+// the exact physical artifact in the current, hash-scoped inventory.
+function displayedArtifact(part,id,ownedArtifacts){
+ const object=part&&typeof part==='object'&&!Array.isArray(part)
+ const key=object?(part.id==null||part.id===''?id:part.id):typeof part==='string'?part:id
+ const stored=key!=null?ownedArtifacts.get(String(key)):undefined
+ return object?{...stored,...part}:stored
+}
 function gearCard(k,g,sim,members,calibration,offSetUpgrade){
  const box=el('details',null,'char'), heading=el('summary'),line=el('span',null,'char-heading'), strip=el('span',null,'relic-strip')
  line.append(person(k))
- const owned=inventory.weapons.find(x=>g?.weaponId&&x.id===g.weaponId)
+ const indexes=uiInventoryIndexes(inventory),owned=g?.weaponId!=null?indexes.weapons.get(String(g.weaponId)):undefined
  const w=typeof g?.weapon==='object'&&g.weapon!==null?{...owned,...g.weapon,ascension:g.weapon.ascension??owned?.ascension}:owned||{key:g?.weapon}
  const rawName=w.key||w.name
  const weaponName=typeof rawName==='string'&&rawName!==g?.weaponId&&!/^weapon[_ -]?\d+$/i.test(rawName)?label(names.weapon,rawName):null
@@ -1388,7 +1508,7 @@ function gearCard(k,g,sim,members,calibration,offSetUpgrade){
  let hasOffSetUpgrade=false
  for(const [s,sn] of Object.entries(slots)){
   const arts=g.artifacts||{}, ai=Object.keys(slots).indexOf(s), v=Array.isArray(arts)?arts.find(x=>x?.slotKey===s):arts[s],id=g.artifactIds?.[ai]
-  const art=(v && typeof v==='object')?v:inventory.artifacts.find(x=>x.id && x.id===(v||id))
+  const art=displayedArtifact(v,id,indexes.artifacts)
   const li=el('li'), item=el('span',null,'relic-info')
   li.append(relicIcon(art?.setKey,s,art?.rarity),item)
   strip.append(relicIcon(art?.setKey,s,art?.rarity))
@@ -1447,7 +1567,9 @@ function rotationEditor(rot,row,meta){
  if(rot?.id==='source-guide-furina-c6-pneuma-plunge-xilonen')wrapper.append(el('p','В исходнике есть пауза 11 с. Для своей ротации убери первый блок и проверь вариант заново.','note'))
  const tools=el('div',null,'rotation-edit-actions'), runButton=el('button','Проверить на этой сборке','primary'), addButton=el('button','Добавить к подбору этого отряда','secondary'), reset=el('button','Очистить код','secondary')
  const roundsLabel=el('label','Круги'),rounds=el('select')
- rounds.append(new Option('2','2'),new Option('3','3'));rounds.value=meta?.rounds===3||(meta?.rounds===undefined&&meta?.historyCompact===true&&row.simulation?.supported===true&&row.simulation.iterations===96&&row.simulation.rounds===3)?'3':'2';roundsLabel.append(rounds)
+ for(let n=2;n<=6;n++)rounds.append(new Option(String(n),String(n)))
+ const measuredRounds=row.simulation?.supported===true&&row.simulation?.iterations===96?row.simulation.rounds:meta?.rounds
+ rounds.value=String(Number.isInteger(measuredRounds)&&measuredRounds>=2&&measuredRounds<=6?measuredRounds:2);roundsLabel.append(rounds)
  for(const b of [runButton,addButton,reset])b.type='button'
  tools.append(roundsLabel,runButton,addButton,reset);wrapper.append(tools)
  if(!caps?.customRotation){
@@ -1718,7 +1840,7 @@ function canUseComparisonSlot(slot,id){
 function renderComparisonQueueControls(){
  const group=$('cross-compare-queue-controls');if(!group)return
  group.hidden=embedded||!isLocal||!inventory||!localActive
- const enabled=!group.hidden&&!$('start').disabled&&!comparisonRunning&&!!historyRevision()&&caps?.nativeRoundProof===true&&caps?.jobProgress===true
+ const enabled=!group.hidden&&!$('start').disabled&&(manualActive()||carryMode($('carry').value)!=='conditional')&&!comparisonRunning&&!!historyRevision()&&caps?.nativeRoundProof===true&&caps?.jobProgress===true
  for(const id of ['queue-compare-a','queue-compare-b'])$(id).disabled=!enabled
  const run=$('cross-compare-run')
  if(run)run.disabled=comparisonRunning||!comparisonPlans.A||!comparisonPlans.B||!!running||!!liveReplays.size||localInventoryBusy||scoreServiceChanged
@@ -1809,7 +1931,7 @@ function crossComparisonActions(row,meta,out){
 }
 function queueComparisonPlan(slot){
  if(embedded||comparisonRunning||localInventoryBusy||running||teamPendingKey||scoreServiceChanged||$('start').disabled||
-  caps?.nativeRoundProof!==true||caps?.jobProgress!==true||!historyRevision())return
+  caps?.nativeRoundProof!==true||caps?.jobProgress!==true||!historyRevision()||typeof manualActive==='function'&&!manualActive()&&typeof carryMode==='function'&&carryMode($('carry').value)==='conditional')return
  const p=currentProfile(),body=teamSearchRequest()
  if(!p||!body||!canUseComparisonSlot(slot,p.id))return
  comparisonSlots[slot]=null
@@ -1921,7 +2043,7 @@ function rankedResultGroups(out,role='main'){
  const keyOf=row=>Array.isArray(row?.members)?memberKeys(row).sort().join('|'):''
  const roleRows=role==='other'?list(out.otherCarryResults):[...list(out.results),...list(out.additionalResults)]
  const current=Array.isArray(out.otherCarryResults)||out.meta?.roleTabsVersion===1
- const eligible=row=>role==='other'?verifiedOtherCarryRow(row)&&completeTeamResultProof({results:[row]},true):row?.rankedCarryRole!=='other'&&(measuredPersonalRole(row)==='main'||measuredPersonalRole(row)==='missing'&&(!current||resultMetric(row,'average')<=0))
+ const eligible=row=>row?.conditional!==true&&(role==='other'?verifiedOtherCarryRow(row)&&completeTeamResultProof({results:[row]},true):row?.rankedCarryRole!=='other'&&(measuredPersonalRole(row)==='main'||measuredPersonalRole(row)==='missing'&&(!current||resultMetric(row,'average')<=0)))
  for(const row of roleRows){
   const key=keyOf(row);if(!key||!eligible(row))continue
   add(key,row)
@@ -1960,6 +2082,10 @@ function emptySearchStatus(meta,unavailable,{engine,carry,automatic,manual}){
  if(meta.teamsWithoutLegalGear>=meta.teamCandidates)return 'Составы найдены, но не удалось распределить оружие и артефакты из базы.'
  if(meta.teamsWithoutRunnableRotation>0&&meta.teamsWithoutRunnableRotation+(meta.teamsWithoutLegalGear||0)>=meta.teamCandidates)return 'Состав найден, но готовой ротации для него пока нет.'
  if(!engine)return 'Состав найден, но локальный симулятор недоступен.'
+ if(codes.length&&codes.every(r=>r.reason==='source-round-limit'&&Number.isInteger(r.maxSupportedRounds))){
+  const max=Math.max(...codes.map(r=>r.maxSupportedRounds))
+  return 'Исходная ротация рассчитана на меньшее число кругов. Выбери максимум '+max+'.'
+ }
  const finalBurst=codes.filter(r=>r.requiredBurstMissing===true&&r.requiredBurstStage==='confirmation')
  if(finalBurst.length){
   const actors=[...new Set(finalBurst.flatMap(r=>list(r.requiredBurstActors).filter(k=>typeof k==='string'&&list(r.members).includes(k))))].map(nameOf)
@@ -1970,9 +2096,54 @@ function emptySearchStatus(meta,unavailable,{engine,carry,automatic,manual}){
  if(codes.some(r=>r.reason==='no-peak'))return 'Состав рассчитан, но пиковый DPS не подтверждён. Попробуй расчёт по среднему DPS.'
  return 'Состав найден, но симуляция не подтвердила ротацию.'
 }
+function renderConditionalResults(out){
+ const section=$('conditional-section'),listNode=$('conditional-results'),rows=conditionalRows(out)
+ section.hidden=rows.length===0;listNode.replaceChildren()
+ for(const r of rows){
+  const details=el('details',null,'conditional-card'),summary=el('summary'),party=el('span',null,'candidate-names')
+  const unmet=new Map(r.unmetConstellations.map(x=>[x.character,x]))
+  for(const k of memberKeys(r)){
+   const member=person(k,'span','party-member'),need=unmet.get(k)
+   if(need){
+    const badge=el('span','C'+need.current+' → C'+need.required,'conditional-badge')
+    badge.title='Требуется C'+need.required+' для ротации';member.append(badge)
+   }
+   party.append(member)
+  }
+  const head=el('span',null,'conditional-head');head.append(party)
+  const diagnosis=r.simulation?.diagnostic,hasDiagnostic=diagnosis?.supported===true&&Number.isFinite(diagnosis.dps)&&diagnosis.dps>0&&completeTeamResultProof({results:[{...r,simulation:diagnosis}]},true)
+  const value=el('span',null,'conditional-dps')
+  value.append(el('span',hasDiagnostic?'Условный DPS на текущих созвездиях:':'Без DPS'))
+  if(hasDiagnostic){value.append(el('strong',fmt(diagnosis.dps)+' DPS'));if(Number.isFinite(diagnosis.duration)&&Number.isInteger(diagnosis.rounds))value.append(el('span','Кругов: '+diagnosis.rounds+' · '+fmt(diagnosis.duration)+' с'))}
+  head.append(value);summary.append(head);details.append(summary)
+  const requirements=el('div',null,'conditional-requirements')
+  for(const x of r.unmetConstellations){
+   const line=el('p',null,'conditional-requirement')
+   line.append(el('strong',nameOf(x.character)),el('span','Требуется C'+x.required+' для ротации'));requirements.append(line)
+  }
+  // Keep the warning visible even when the card is collapsed.
+  summary.append(requirements)
+  const body=el('div',null,'conditional-body')
+  if(!hasDiagnostic){
+   body.append(el('p',typeof diagnosis?.reason==='string'&&diagnosis.reason?diagnosis.reason:
+    typeof diagnosis?.reasonCode==='string'&&diagnosis.reasonCode?diagnosis.reasonCode:'Расчёт ротации не выполнен.','note warn'))
+  }
+  if(r.rotation?.label)body.append(el('h3',r.rotation.label))
+  if(typeof r.rotation?.body==='string'&&r.rotation.body.trim()){
+   const pre=el('pre',null,'rotation-code');pre.append(el('code',r.rotation.body));body.append(pre)
+  }
+  if(typeof r.rotation?.source==='string'&&/^https:\/\//.test(r.rotation.source)){
+   const source=el('a','Источник ротации','source');source.href=r.rotation.source;source.target='_blank';source.rel='noopener noreferrer';body.append(source)
+  }
+  details.append(body);details.open=!hasDiagnostic;listNode.append(details)
+ }
+ if(Number.isInteger(out?.meta?.conditionalUncomputed)&&out.meta.conditionalUncomputed>0)listNode.append(el('p','Не рассчитано из-за лимита проверки: '+out.meta.conditionalUncomputed,'note warn'))
+ return rows.length>0
+}
 function render(out){
  $('result-area').hidden=false;$('results').replaceChildren();$('job-progress').hidden=true
  $('result-ranking')?.remove();$('result-role-tabs')?.remove();$('results').removeAttribute('role');$('results').removeAttribute('aria-labelledby')
+ const hasConditional=renderConditionalResults(out)
  const meta=out.meta||{}
  let metric=meta.objective==='peak'?'peak':'average',role='main'
  activeResultRole=role;activeResultMetric=metric
@@ -2069,11 +2240,12 @@ function render(out){
   bar.append(label,control);$('results').before(bar)
  }
  more.onclick=()=>page(true);page()
- lastResults=out;$('save').hidden=!hasDps;saveVisibleGoView(hasDps?metric:null)
- if(!hasDps){
+ lastResults=out;$('save').hidden=!hasDps&&!hasConditional;saveVisibleGoView(hasDps?metric:null)
+ if(!hasDps&&hasConditional){status('Есть условные ротации без подтверждённого DPS.')
+ }else if(!hasDps){
   const key=$('carry').value
   status(emptySearchStatus(meta,out?.unavailableRosters,{
-   engine:!!caps?.simulationAvailable,carry:nameOf(key),automatic:carryMode(key)==='automatic',manual:manualActive(),
+   engine:!!caps?.simulationAvailable,carry:nameOf(key),automatic:sourceSearchState(carryMode(key)),manual:manualActive(),
   }),true)
  }else status('')
 }
@@ -2265,7 +2437,7 @@ $('query').addEventListener('submit',async e=>{
   if(caps?.jobProgress)out=await searchWithJob(body,signal,g)
   else{
     const res=await scoreFetch('/api/team-optimizer/search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal,cache:'no-store'})
-    if(!res.headers.get('content-type')?.includes('json'))throw Error('Локальный сервис не ответил JSON. Перезапусти Start-Team-Optimizer.cmd.')
+    if(!res.headers.get('content-type')?.includes('json'))throw Error('Локальный сервис не ответил JSON. Перезапусти Start-Team-Optimizer.bat.')
     out=await res.json();if(!res.ok)throw Error(showObject(out.error)||'Не удалось получить результаты ('+res.status+').')
   }
   if(!validTeamSearchResponse(out))throw Error('Локальный сервис вернул неполный результат.')
@@ -2282,7 +2454,7 @@ $('query').addEventListener('submit',async e=>{
    teamResultCache.remember(requestKey,out,body.objective,rawPins)
   if(g===generation&&exactNow){
    const hasMeasured=[...out.results,...list(out.additionalResults),...list(out.otherCarryResults)].some(row=>resultMetric(row,body.objective)>0)
-   if(!hasMeasured&&teamResultCache.read(requestKey)){
+   if(!hasMeasured&&!conditionalRows(out).length&&teamResultCache.read(requestKey)){
     teamPendingKey=null
     finishTeamRunStatus('Новый запуск не дал результата DPS.',true)
     return
@@ -2305,7 +2477,7 @@ $('save').onclick=()=>{
 }
 async function init(){
  if(!isLocal){status('Открой страницу через локальный сервер (localhost). Инвентарь не отправляется на внешние сайты.',true);return}
- try{const r=await fetch('/api/team-optimizer/capabilities',{cache:'no-store'});if(!r.ok||!r.headers.get('content-type')?.includes('json'))throw Error('no api');caps=await r.json();$('server-upgrade').hidden=!!(caps.mainDpsRequired&&caps.jobProgress&&caps.customRotation&&caps.allEligibleTeams&&Array.isArray(caps.engineCarries));$('cancel').textContent=caps.jobProgress?'Остановить поиск':'Не ждать результат';if(!Array.isArray(caps.rvDpsCarries)){$('rv-prior-search').checked=false;$('rv-prior-search').disabled=true;}if(!caps.peakObjective){$('dps-goal').value='average';$('dps-goal').querySelector('option[value=peak]').disabled=true;}if(caps.available===false)throw Error('unavailable');if(inventory){const old=$('carry').value;const keys=charKeys(), ready=keys.find(k=>carryMode(k)==='automatic')||keys.find(k=>carryMode(k)==='manual');fillCarryOptions(carryMode(old)==='unavailable'&&ready?ready:old);teamActiveCarry=$('carry').value;applyEnemyDefault();refreshLocks()}}
+ try{const r=await fetch('/api/team-optimizer/capabilities',{cache:'no-store'});if(!r.ok||!r.headers.get('content-type')?.includes('json'))throw Error('no api');caps=await r.json();$('server-upgrade').hidden=!!(caps.mainDpsRequired&&caps.jobProgress&&caps.customRotation&&caps.allEligibleTeams&&Array.isArray(caps.engineCarries));$('cancel').textContent=caps.jobProgress?'Остановить поиск':'Не ждать результат';if(!Array.isArray(caps.rvDpsCarries)){$('rv-prior-search').checked=false;$('rv-prior-search').disabled=true;}if(!caps.peakObjective){$('dps-goal').value='average';$('dps-goal').querySelector('option[value=peak]').disabled=true;}if(caps.available===false)throw Error('unavailable');if(inventory){const old=$('carry').value;const keys=charKeys(), ready=keys.find(k=>carryMode(k)==='automatic')||keys.find(k=>carryMode(k)==='conditional')||keys.find(k=>carryMode(k)==='manual');fillCarryOptions(carryMode(old)==='unavailable'&&ready?ready:old);teamActiveCarry=$('carry').value;applyEnemyDefault();refreshLocks()}}
  catch{if(!inventory)status('Локальный сервис поиска не отвечает. Запусти launcher и обнови страницу.',true)}
  finally{teamCapabilitiesSettled=true;if(inventory){refreshLocks();if(caps?.build&&sharedInventoryFresh&&!resumeVisibleGoView()&&!resumeStandaloneProfileView())recoverPreviousTeamResult()}}
 }

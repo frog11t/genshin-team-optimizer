@@ -19,6 +19,7 @@ const forbidden=new Set(['inventory','constructor','prototype','__proto__'])
 const settingsFields=new Set(['carry','locked','excluded','rounds','objective','rvPrior','artifactLevelFilter',
  'targetLevel','targetResistancePct','mode','freezable','customRotation','maxTeams','limit','respectLocks'])
 const strictSuffix='|native-round-proof-v1'
+const MAX_CONDITIONAL_ROWS=10
 
 // Bound nesting before JSON canonicalization; never persist an input inventory.
 function safeTree(value,depth=0,seen={n:0}){
@@ -58,8 +59,14 @@ function conditionsMatch(value,settings){
  return value?.rounds===settings.rounds&&value.targetLevel===(settings.targetLevel??100)&&
   value.targetResistance===(settings.targetResistancePct??10)/100
 }
+function cleanRotationFlags(r){
+ return r?.conditional!==true&&r?.intendedSourceValid!==false&&r?.unmetConstellations===undefined
+}
+function cleanMeasuredFlags(s){
+ return cleanRotationFlags(s)&&cleanRotationFlags(s?.rotation)&&s?.diagnostic===undefined
+}
 function validMeasured(s,strict){
- if(!plain(s)||s.supported!==true||!Number.isFinite(s.dps)||s.dps<=0||
+ if(!plain(s)||!cleanMeasuredFlags(s)||s.supported!==true||!Number.isFinite(s.dps)||s.dps<=0||
     !Number.isInteger(s.iterations)||s.iterations<96||!Number.isInteger(s.rounds)||s.rounds<2||s.rounds>6)return false
  if(!strict)return true
  const p=s.roundProof
@@ -70,7 +77,7 @@ function validMeasured(s,strict){
   Array.isArray(p.rounds)&&p.rounds.length===s.rounds&&p.rounds.every((r,i)=>r?.index===i&&r.markerTrials===96&&r.combatTrials===96)
 }
 function validResult(row,strict,settings,expectedRole){
- if(!plain(row)||!Array.isArray(row.members)||row.members.length!==4)return false
+ if(!plain(row)||row.conditional===true||row.intendedSourceValid===false||row.unmetConstellations!==undefined||row.diagnostic!==undefined||!cleanRotationFlags(row.rotation)||!cleanRotationFlags(row.simplerRotation?.rotation)||!Array.isArray(row.members)||row.members.length!==4)return false
  const keys=row.members.map(x=>typeof x==='string'?x:x?.key)
  if(!keys.every(ownKey)||new Set(keys).size!==4||keys[0]!==settings.carry||
     settings.locked.some(k=>!keys.includes(k))||settings.excluded.some(k=>keys.includes(k))||
@@ -95,6 +102,56 @@ function validResult(row,strict,settings,expectedRole){
  }
  return true
 }
+// A blocked authored rotation is a diagnosis of the actual inventory, never
+// an eligible team or a measured comparison row. Only the nested proof can
+// contain metrics; do not accept any outer score, leader or replay variant.
+const idValue=v=>typeof v==='string'&&v.length>0||Number.isSafeInteger(v)
+const equalCanonical=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b))
+const noOuterMetrics=s=>['dps','damage','cumulativePeak','memberDps','peak','duration','roundProof'].every(k=>!Object.hasOwn(s,k))
+function validConditional(row,strict,settings){
+ if(!strict||!plain(row)||row.conditional!==true||row.intendedSourceValid!==false||
+    ['metricLeaders','simplerRotation','rankedCarryRole','highestDpsCharacter','selectedCharacterDps','highestCharacterDps'].some(k=>Object.hasOwn(row,k))||
+    !Array.isArray(row.members)||row.members.length!==4)return false
+ const members=row.members.map(x=>typeof x==='string'?x:x?.key)
+ if(!members.every(ownKey)||new Set(members).size!==4||members[0]!==settings.carry||
+    settings.locked.some(k=>!members.includes(k))||settings.excluded.some(k=>members.includes(k)))return false
+ const unmet=row.unmetConstellations
+ if(!Array.isArray(unmet)||unmet.length<1||unmet.length>3||
+    new Set(unmet.map(x=>x?.character)).size!==unmet.length||
+    unmet.some(x=>!plain(x)||Object.keys(x).length!==3||!members.slice(1).includes(x.character)||
+      !Number.isInteger(x.current)||x.current<0||!Number.isInteger(x.required)||x.required>6||x.required<=x.current))return false
+ const required=row.requiredConstellations
+ if(!plain(required)||Object.keys(required).length<1||Object.keys(required).length>4||
+    Object.entries(required).some(([c,min])=>!members.includes(c)||!Number.isInteger(min)||min<1||min>6)||
+    unmet.some(x=>required[x.character]!==x.required))return false
+ const rot=row.rotation
+ if(!plain(rot)||rot.kind!=='curated'||typeof rot.id!=='string'||!rot.id.startsWith('source-')||
+    rot.conditional!==true||rot.intendedSourceValid!==false||
+    !equalCanonical(rot.unmetConstellations,unmet)||!equalCanonical(rot.requiredConstellations,required)||
+    !sameKeys(rot.members,members)||rot.members[0]!==members[0])return false
+ const assignments=row.assignments, weaponIds=[], artifactIds=[]
+ if(!plain(assignments)||Object.keys(assignments).length&& !sameKeys(Object.keys(assignments),members)||
+    row.simulation?.diagnostic?.supported===true&&!sameKeys(Object.keys(assignments),members))return false
+ for(const member of Object.keys(assignments)){
+  const gear=assignments[member]
+  if(!plain(gear)||!idValue(gear.weaponId)||!Array.isArray(gear.artifactIds)||gear.artifactIds.length!==5||
+     gear.artifactIds.some(id=>id!==null&&!idValue(id)))return false
+  weaponIds.push(String(gear.weaponId))
+  artifactIds.push(...gear.artifactIds.filter(id=>id!==null).map(String))
+ }
+ if(new Set(weaponIds).size!==weaponIds.length||new Set(artifactIds).size!==artifactIds.length)return false
+ const s=row.simulation
+ if(!plain(s)||s.supported!==false||s.conditional!==true||s.intendedSourceValid!==false||
+    s.reasonCode!=='conditional-source-unmet'||!noOuterMetrics(s)||!Array.isArray(s.unmetConstellations)||
+    !equalCanonical(s.unmetConstellations,unmet)||!equalCanonical(s.requiredConstellations,required))return false
+ const d=s.diagnostic
+ if(!plain(d)||!cleanMeasuredFlags(d)||typeof d.supported!=='boolean')return false
+ if(d.supported)return d.method==='gcsim'&&validMeasured(d,true)&&conditionsMatch(d,settings)
+ // A failed diagnosis may accompany a measured row only. The result must
+ // remain a failure even if a simulator supplied partial execution evidence.
+ return ['dps','damage','cumulativePeak','memberDps','peak','duration'].every(k=>!Object.hasOwn(d,k))&&
+  typeof d.reason==='string'&&d.reason.length>0
+}
 function validateSnapshot(scope,data){
  if(typeof scope!=='string'||!scopeRE.test(scope)||!plain(data)||Object.keys(data).some(k=>!['scope','rows'].includes(k))||
     data.scope!==scope||!Array.isArray(data.rows)||data.rows.length>5||!safeTree(data))reject()
@@ -106,7 +163,8 @@ function validateSnapshot(scope,data){
      !plain(out.meta)||typeof out.meta.nativeRoundProof!=='boolean'||
      !Array.isArray(out.results)||out.results.length>5||
      out.otherCarryResults!==undefined&&(!Array.isArray(out.otherCarryResults)||out.otherCarryResults.length>10)||
-     out.results.length+(out.additionalResults?.length??0)+(out.otherCarryResults?.length??0)<1||
+     out.conditionalResults!==undefined&&(!Array.isArray(out.conditionalResults)||out.conditionalResults.length>MAX_CONDITIONAL_ROWS)||
+     out.results.length+(out.additionalResults?.length??0)+(out.otherCarryResults?.length??0)+(out.conditionalResults??[]).filter(r=>r?.simulation?.diagnostic?.supported===true).length<1||
      out.additionalResults!==undefined&&(!Array.isArray(out.additionalResults)||out.additionalResults.length>5)||
      !(pins===null||Array.isArray(pins)&&pins.length===3&&pins.every(x=>x===''||ownKey(x))))reject()
   const strict=out.meta.nativeRoundProof
@@ -118,7 +176,8 @@ function validateSnapshot(scope,data){
     !sameKeys(context.locked,settings.locked)||!sameKeys(context.excluded,settings.excluded)||
     out.meta.artifactLevelFilter!==undefined&&out.meta.artifactLevelFilter!==(settings.artifactLevelFilter??true)||
     [...out.results,...(out.additionalResults??[])].some(x=>!validResult(x,strict,settings,roleTabs&&strict?'main':undefined))||
-    (out.otherCarryResults??[]).some(x=>!validResult(x,true,settings,'other')))reject()
+    (out.otherCarryResults??[]).some(x=>!validResult(x,true,settings,'other'))||
+    (out.conditionalResults??[]).some(x=>!validConditional(x,strict,settings)))reject()
   const key=rowKey(row)
   if(seen.has(key))reject()
   seen.add(key)

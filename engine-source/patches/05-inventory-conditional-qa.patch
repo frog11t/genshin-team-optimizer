@@ -1,0 +1,2712 @@
+diff --git a/cmd/gcsim/main.go b/cmd/gcsim/main.go
+--- a/cmd/gcsim/main.go
++++ b/cmd/gcsim/main.go
+@@ -29,6 +29,7 @@
+ 	pairedSeed          uint64
+ 	optimizerRoundProof string
+ 	optimizerRounds     int
++	optimizerFrameCap   int
+ 	config              string
+ 	out                 string // file result name
+ 	sample              string // file sample name
+@@ -94,8 +95,13 @@
+ 
+ 	flag.StringVar(&opt.optimizerRoundProof, "optimizer-round-proof", "", "write opt-in optimizer proof JSON sidecar for all native trials")
+ 	flag.IntVar(&opt.optimizerRounds, "optimizer-rounds", 0, "expected ordered optimizer round markers (2..12) in each native trial")
++	flag.IntVar(&opt.optimizerFrameCap, "optimizer-frame-cap", 0, "fail an incomplete optimizer simulation at this frame (0 disables the cap)")
+ 
+ 	flag.Parse()
++
++	if opt.optimizerFrameCap < 0 || (opt.optimizerFrameCap > 0 && (opt.substatOptim || opt.substatOptimFull || opt.serve || opt.update)) {
++		return fmt.Errorf("optimizer frame cap requires a nonnegative frame limit and normal simulation or sample")
++	}
+ 
+ 	var proof *roundproof.Report
+ 	if opt.optimizerRoundProof != "" || opt.optimizerRounds != 0 {
+@@ -177,6 +183,7 @@
+ 		GZIPResult:           opt.gz,
+ 		OptimizerRoundProof:  proof,
+ 		OptimizerProofRounds: opt.optimizerRounds,
++		OptimizerFrameCap:    opt.optimizerFrameCap,
+ 	}
+ 
+ 	if opt.substatOptim {
+diff --git a/internal/characters/albedo/cons.go b/internal/characters/albedo/cons.go
+--- a/internal/characters/albedo/cons.go
++++ b/internal/characters/albedo/cons.go
+@@ -86,6 +86,21 @@
+ 	}
+ }
+ 
++// Hexerei C1 adds 50% DEF for 20s when using Skill. The buff is
++// present for its on-use snapshot and does not require another Hexerei.
++func (c *char) c1HexereiDef() {
++	if c.Base.Cons < 1 || !c.IsHexerei {
++		return
++	}
++	m := make([]float64, attributes.EndStatType)
++	m[attributes.DEFP] = 0.5
++	c.AddStatMod(character.StatMod{
++		Base:         modifier.NewBaseWithHitlag("albedo-c1-hexerei-def", 20*60),
++		AffectedStat: attributes.DEFP,
++		Amount:       func() []float64 { return m },
++	})
++}
++
+ // c2OffField: 3 Fatal Blossoms at 300% DEF (Elemental Burst DMG) near the active character, plus the A4 EM buff.
+ func (c *char) c2OffField() {
+ 	ai := info.AttackInfo{
+@@ -101,6 +116,11 @@
+ 		Mult:       3.0,
+ 		UseDef:     true,
+ 	}
++	// The Hexerei C6 Fatal Blossom bonus also applies to automatic
++	// C2 Fatal Blossoms (not only the normal Burst's blossoms).
++	if c.StatusIsActive(c6FatalKey) {
++		ai.FlatDmg += 2.5 * c.TotalDef(false)
++	}
+ 	for i := range 3 {
+ 		c.Core.QueueAttack(ai, combat.NewCircleHitOnTarget(c.Core.Combat.PrimaryTarget(), nil, 3), 0, 10+i*5)
+ 	}
+diff --git a/internal/characters/albedo/skill.go b/internal/characters/albedo/skill.go
+--- a/internal/characters/albedo/skill.go
++++ b/internal/characters/albedo/skill.go
+@@ -31,6 +31,7 @@
+ )
+ 
+ func (c *char) Skill(p map[string]int) (action.Info, error) {
++	c.c1HexereiDef()
+ 	ai := info.AttackInfo{
+ 		ActorIndex: c.Index(),
+ 		Abil:       skillAbilInitial,
+@@ -166,7 +167,7 @@
+ 			}
+ 			// C2 (6.2): off-field at 4 stacks, all are consumed for 3 Fatal Blossoms near the active character
+ 			// (300% DEF each, Elemental Burst DMG) and the A4 EM buff
+-			if c.c2stacks == 4 && c.Core.Player.Active() != c.Index() {
++			if c.IsHexerei && c.c2stacks == 4 && c.Core.Player.Active() != c.Index() {
+ 				c.c2stacks = 0
+ 				c.DeleteStatus(c2key)
+ 				c.c2OffField()
+diff --git a/internal/characters/alhaitham/burst.go b/internal/characters/alhaitham/burst.go
+--- a/internal/characters/alhaitham/burst.go
++++ b/internal/characters/alhaitham/burst.go
+@@ -23,6 +23,10 @@
+ }
+ 
+ func (c *char) Burst(p map[string]int) (action.Info, error) {
++	hasC4 := c.Base.Cons >= 4
++	if hasC4 {
++		c.clearC4()
++	}
+ 	ai := info.AttackInfo{
+ 		Abil:       "Particular Field: Fetters of Phenomena",
+ 		ActorIndex: c.Index(),
+@@ -45,7 +49,6 @@
+ 
+ 	consumed := c.mirrorCount
+ 	generated := 3 - c.mirrorCount
+-	hasC4 := c.Base.Cons >= 4
+ 	if c.Base.Cons >= 6 {
+ 		generated = 3
+ 	}
+diff --git a/internal/characters/alhaitham/cons.go b/internal/characters/alhaitham/cons.go
+--- a/internal/characters/alhaitham/cons.go
++++ b/internal/characters/alhaitham/cons.go
+@@ -55,6 +55,15 @@
+ // ·Each Mirror consumed will increase the Elemental Mastery of all other nearby party members by 30 for 15s.
+ // ·Each Mirror generated will grant Alhaitham a 10% Dendro DMG Bonus for 15s.
+ // The pre-existing duration of the aforementioned effects will be cleared if you use Particular Field: Fetters of Phenomena again while they are in effect
++// A new Burst clears both existing C4 effects, including when this cast
++// produces zero mirrors for either component.
++func (c *char) clearC4() {
++	c.DeleteStatMod("alhaitham-c4-gain")
++	for _, ch := range c.Core.Player.Chars() {
++		ch.DeleteStatMod("alhaitham-c4-loss")
++	}
++}
++
+ func (c *char) c4Loss(consumed int) {
+ 	if consumed <= 0 {
+ 		return
+diff --git a/internal/characters/anastasya/asc.go b/internal/characters/anastasya/asc.go
+--- a/internal/characters/anastasya/asc.go
++++ b/internal/characters/anastasya/asc.go
+@@ -7,6 +7,7 @@
+ 	"github.com/genshinsim/gcsim/pkg/core/info"
+ 	"github.com/genshinsim/gcsim/pkg/core/player/character"
+ 	"github.com/genshinsim/gcsim/pkg/modifier"
++	"github.com/genshinsim/gcsim/pkg/reactable"
+ )
+ 
+ const (
+@@ -122,17 +123,35 @@
+ 	}
+ }
+ 
+-// a4: Lament for the Lost. Only the Stellar Swirl part is modeled: base reaction multiplier +10% (as Base DMG).
+-// Not modeled: Polestar Field buff growth / instant buff on Starlight Prism, vortices starting at Level 2.
++// a4: Lament for the Lost. Stellar Swirl's base reaction multiplier increases by 10%,
++// independently of character-stat-based Base DMG bonuses. New Vortices (including
++// newborn Wandering ones) begin at level 2, at most once per second.
++// Polestar Field adds a permanent extra stack to each grant, including initial creation.
++// Existing actual-application counting and duration are independent.
+ func (c *char) a4Init() {
+ 	if c.Base.Ascension < 4 {
+ 		return
+ 	}
++	c.Core.Flags.Custom[reactable.PolestarFieldStackBonusKey] = 1
+ 	c.Core.Events.Subscribe(event.OnSpecialReactionAttack, func(args ...any) {
+ 		atk := args[1].(*info.AttackEvent)
+ 		if atk.Info.AttackTag != attacks.AttackTagReactionStellarSwirl {
+ 			return
+ 		}
+-		atk.Info.BaseDmgBonus += 0.1
++		atk.Info.SpecialReactionMultiplierBonus += 0.1
+ 	}, "anastasya-a4")
++	c.Core.Events.Subscribe(event.OnEnemyHit, func(args ...any) {
++		atk := args[1].(*info.AttackEvent)
++		if atk.Info.AttackTag == attacks.AttackTagDirectStellarSwirl {
++			atk.Info.SpecialReactionMultiplierBonus += 0.1
++		}
++	}, "anastasya-a4-direct")
++	c.Core.Events.Subscribe(event.OnStellarVortex, func(args ...any) {
++		const icd = "anastasya-a4-vortex-icd"
++		if c.StatusIsActive(icd) {
++			return
++		}
++		c.AddStatus(icd, 60, false)
++		c.Core.Flags.Custom[reactable.StellarSwirlMinimumLevelKey] = 2
++	}, "anastasya-a4-vortex")
+ }
+diff --git a/internal/characters/anastasya/burst.go b/internal/characters/anastasya/burst.go
+--- a/internal/characters/anastasya/burst.go
++++ b/internal/characters/anastasya/burst.go
+@@ -31,7 +31,7 @@
+ }
+ 
+ func (c *char) ActionReady(a action.Action, p map[string]int) (bool, action.Failure) {
+-	if a == action.ActionSkill && (c.StatusIsActive(triumphKey) || c.StatusIsActive(doomKey) ||
++	if a == action.ActionSkill && (c.StatusIsActive(doomKey) ||
+ 		(p["hold"] == 0 && c.StatusIsActive(c6HonorKey) && c.honor())) {
+ 		return true, action.NoFailure
+ 	}
+@@ -130,6 +130,11 @@
+ 				c.AddStatus(triumphKey, unsealDur, false)
+ 			}, end-c.Core.F)
+ 		}
++		if next == c.Index() && c.StatusIsActive(triumphKey) {
++			// Love's Unsealing skill triggers when Anastasya is selected after
++			// her Seal ends, rather than consuming the player's next Skill.
++			c.triumph(1)
++		}
+ 		if next != c.Index() {
+ 			c.c6OnSwapIn()
+ 		}
+diff --git a/internal/characters/anastasya/cons.go b/internal/characters/anastasya/cons.go
+--- a/internal/characters/anastasya/cons.go
++++ b/internal/characters/anastasya/cons.go
+@@ -11,11 +11,12 @@
+ )
+ 
+ const (
+-	c2LoveKey  = "anastasya-c2-love"
+-	c2HonorKey = "anastasya-c2-honor"
+-	c6LoveKey  = "anastasya-c6-love"
+-	c6HonorKey = "anastasya-c6-honor"
+-	c6ICDKey   = "anastasya-c6-icd"
++	c2LoveKey      = "anastasya-c2-love"
++	c2HonorKey     = "anastasya-c2-honor"
++	c6LoveKey      = "anastasya-c6-love"
++	c6LoveReadyKey = "anastasya-c6-love-ready"
++	c6HonorKey     = "anastasya-c6-honor"
++	c6ICDKey       = "anastasya-c6-icd"
+ )
+ 
+ func (c *char) c2OnSkill() {
+@@ -94,6 +95,7 @@
+ 	c.AddStatus(c6ICDKey, 15*60, false)
+ 	if c.bless == blessLove {
+ 		c.AddStatus(c6LoveKey, 30*60, false)
++		c.AddStatus(c6LoveReadyKey, 30*60, false)
+ 	} else {
+ 		c.AddStatus(c6HonorKey, 30*60, false)
+ 	}
+@@ -102,10 +104,12 @@
+ func (c *char) c6Init() {}
+ 
+ func (c *char) c6OnSwapIn() {
+-	if !c.StatusIsActive(c6LoveKey) {
++	if !c.StatusIsActive(c6LoveReadyKey) {
+ 		return
+ 	}
+-	c.DeleteStatus(c6LoveKey)
++	// Consuming the one-shot Triumph-equivalent does not end the 30s
++	// Elevation granted to the party independently by C6 Love.
++	c.DeleteStatus(c6LoveReadyKey)
+ 	tl := c.TalentLvlBurst()
+ 	ai := c.sscOrGlimmer("Palestar Edict: Triumph (C6)", triumphSSC[tl]*2, triumphSSW[tl]*2)
+ 	c.Core.QueueAttack(ai, combat.NewCircleHitOnTarget(c.Core.Combat.PrimaryTarget(), nil, 7), 0, triumphHitmark)
+diff --git a/internal/characters/anastasya/skill.go b/internal/characters/anastasya/skill.go
+--- a/internal/characters/anastasya/skill.go
++++ b/internal/characters/anastasya/skill.go
+@@ -54,9 +54,6 @@
+ }
+ 
+ func (c *char) Skill(p map[string]int) (action.Info, error) {
+-	if c.StatusIsActive(triumphKey) {
+-		return c.triumph(1), nil
+-	}
+ 	if c.StatusIsActive(doomKey) {
+ 		return c.doom(), nil
+ 	}
+diff --git a/internal/characters/chiori/asc.go b/internal/characters/chiori/asc.go
+--- a/internal/characters/chiori/asc.go
++++ b/internal/characters/chiori/asc.go
+@@ -56,6 +56,15 @@
+ 	if c.Base.Ascension < 1 {
+ 		return
+ 	}
++	// Manual swapping during the Tailor-Made follow-up window cancels
++	// both alternatives; only the explicit second Skill can force Tapestry.
++	c.Core.Events.Subscribe(event.OnCharacterSwap, func(args ...any) {
++		if args[0].(int) != c.Index() || !c.StatusIsActive(a1WindowKey) {
++			return
++		}
++		c.a1Triggered = true
++		c.DeleteStatus(a1WindowKey)
++	}, "chiori-a1-manual-swap")
+ 	c.Core.Events.Subscribe(event.OnEnemyDamage, func(args ...any) {
+ 		// seize the moment not active
+ 		if !c.StatusIsActive(a1SeizeTheMomentKey) {
+@@ -128,7 +137,7 @@
+ 		// sweep, the Tailoring effect will be triggered by default.
+ 		c.a1Triggered = false
+ 		c.QueueCharTask(func() {
+-			if c.a1Triggered {
++			if c.a1Triggered || c.Core.Player.Active() != c.Index() {
+ 				return
+ 			}
+ 			c.a1Tailoring()
+diff --git a/internal/characters/chiori/cons.go b/internal/characters/chiori/cons.go
+--- a/internal/characters/chiori/cons.go
++++ b/internal/characters/chiori/cons.go
+@@ -51,9 +51,9 @@
+ 			break
+ 		}
+ 	}
+-	// 50% from description most likely refers to the volume of the AoE
+-	// volume of a cylinder is pi*r^2*h, so radius needs to be multiplied by 1.5^2=2.25
+-	c.skillSearchAoE *= 2.25
++	// C1 increases the dolls' targeting range by 50%; the circle API
++	// receives a radius, not an area. 12m becomes 18m, not 27m.
++	c.skillSearchAoE *= 1.5
+ }
+ 
+ // For 10s after using Hiyoku: Twin Blades, a simplified automaton doll, "Kinu,"
+diff --git a/internal/characters/cyno/burst.go b/internal/characters/cyno/burst.go
+--- a/internal/characters/cyno/burst.go
++++ b/internal/characters/cyno/burst.go
+@@ -28,7 +28,7 @@
+ 	c.burstExtension = 0 // resets the number of possible extensions to the burst each time
+ 	c.c4Counter = 0      // reset c4 stacks
+ 	c.c4FromBurst = true
+-	c.c6Stacks = 0       // same as above
++	c.clearC6Stacks()
+ 
+ 	c.AddStatMod(character.StatMod{
+ 		Base:         modifier.NewBaseWithHitlag(burstKey, 712), // 112f extra duration
+@@ -80,6 +80,7 @@
+ 		prev := args[0].(int)
+ 		if prev == c.Index() {
+ 			c.DeleteStatus(burstKey)
++			c.clearC6Stacks()
+ 		}
+ 	}, "cyno-burst-clear")
+ }
+diff --git a/internal/characters/cyno/cons.go b/internal/characters/cyno/cons.go
+--- a/internal/characters/cyno/cons.go
++++ b/internal/characters/cyno/cons.go
+@@ -272,9 +272,18 @@
+ 
+ // After using Sacred Rite: Wolf's Swiftness or triggering the Judication effect of the Passive Talent "Featherfall Judgment,"
+ // Cyno will gain 4 stacks of the "Day of the Jackal" effect.
++func (c *char) clearC6Stacks() {
++	c.c6Stacks = 0
++	c.DeleteStatus(c6Key)
++}
++
+ func (c *char) c6OnA1Skill() {
+ 	if c.Base.Cons < 6 {
+ 		return
++	}
++	// Unconsumed stacks cannot survive the expiration of Day of the Jackal.
++	if !c.StatusIsActive(c6Key) {
++		c.c6Stacks = 0
+ 	}
+ 	c.AddStatus(c6Key, 8*60, true)
+ 	c.c6Stacks += 4
+@@ -304,8 +313,13 @@
+ 	if !c.StatusIsActive(burstKey) {
+ 		return nil
+ 	}
++	src := c.burstSrc
+ 
+ 	return func(a info.AttackCB) {
++		// Resolve only in the Pactsworn instance that queued the normal hit.
++		if src != c.burstSrc || !c.StatusIsActive(burstKey) {
++			return
++		}
+ 		if a.Target.Type() != info.TargettableEnemy {
+ 			return
+ 		}
+diff --git a/internal/characters/cyno/stellar.go b/internal/characters/cyno/stellar.go
+--- a/internal/characters/cyno/stellar.go
++++ b/internal/characters/cyno/stellar.go
+@@ -32,6 +32,9 @@
+ 
+ 	// This temporary Pactsworn state is granted by Skill, not Wolf's Swiftness.
+ 	c.c4FromBurst = false
++	// Entering a new temporary Pactsworn state never revives stacks
++	// from an earlier canceled/expired burst.
++	c.clearC6Stacks()
+ 	dur := 379
+ 	c.AddStatMod(character.StatMod{
+ 		Base:         modifier.NewBaseWithHitlag(burstKey, dur),
+diff --git a/internal/characters/danica/attack.go b/internal/characters/danica/attack.go
+--- a/internal/characters/danica/attack.go
++++ b/internal/characters/danica/attack.go
+@@ -34,7 +34,18 @@
+ func (c *char) Attack(p map[string]int) (action.Info, error) {
+ 	n := c.NormalCounter
+ 	anchor := c.anchorActive()
+-	for j, hm := range attackHitmarks[n] {
++	if anchor && c.form == formCleaner {
++		// Each Purge skips one initial attack of the Storm Anchor string, capped at three.
++		// AdvanceNormalIndex must run from the selected stage, not the pre-skip index.
++		n = max(n, min(c.purgeCount, normalHitNum-1))
++		c.NormalCounter = n
++	}
++	var cb info.AttackCBFunc
++	if anchor {
++		// This callback is shared across every hit in this normal-attack action.
++		cb = c.ownWillCB()
++	}
++	for _, hm := range attackHitmarks[n] {
+ 		ai := info.AttackInfo{
+ 			ActorIndex:         c.Index(),
+ 			Abil:               fmt.Sprintf("Normal %v", n),
+@@ -50,15 +61,12 @@
+ 			HitlagHaltFrames:   0.08 * 60,
+ 			CanBeDefenseHalted: true,
+ 		}
+-		var cb info.AttackCBFunc
+ 		if anchor {
+ 			ai.Abil = fmt.Sprintf("Storm Anchor Normal %v", n)
+ 			ai.Element = attributes.Electro
+ 			ai.IgnoreInfusion = true
+ 			ai.Mult = anchorNA[n][c.TalentLvlSkill()]
+-			cb = c.ownWillCB()
+ 		}
+-		_ = j
+ 		c.QueueCharTask(func() {
+ 			c.Core.QueueAttack(ai, combat.NewCircleHitOnTarget(c.Core.Combat.Player(), info.Point{Y: 1}, attackRadius[n]), 0, 0, cb)
+ 		}, hm)
+@@ -79,7 +87,7 @@
+ func (c *char) ownWillCB() info.AttackCBFunc {
+ 	done := false
+ 	return func(a info.AttackCB) {
+-		if done || a.Target.Type() != info.TargettableEnemy {
++		if done || c.form == formGuard || a.Target.Type() != info.TargettableEnemy {
+ 			return
+ 		}
+ 		done = true
+diff --git a/internal/characters/danica/danica.go b/internal/characters/danica/danica.go
+--- a/internal/characters/danica/danica.go
++++ b/internal/characters/danica/danica.go
+@@ -14,7 +14,7 @@
+ 
+ // Danica (7.3, 5-star Electro claymore).
+ //
+-// Talent values come from the 7.3 datamine. Frames, the Will to Cleanse cap and gains, how long the Attendant
++// Talent values and Will to Cleanse rules come from published 7.3 data. Frames, how long the Attendant
+ // Forms last, particles and hitboxes are ESTIMATES (no frame data or ability configs were published yet).
+ //
+ // Model:
+@@ -23,8 +23,8 @@
+ //     On-field: Normal Attacks become the 4-hit Storm Anchor string (Electro), no Charged Attack.
+ //   - Full Will: swapping Danica in triggers Will to Protect (Royal Guard form, Royal Aegis shield, 16s CD);
+ //     pressing E on-field uses Will to Purge (Cleaner form).
+-//   - Royal Guard lasts until the Aegis ends (estimate 20s) or Danica enters Cleaner; Cleaner lasts until she
+-//     leaves the field.
++//   - Attendant Form cannot switch while the same Storm Anchor remains active. Guard duration model
++//     remains estimated; Cleaner persists until Anchor expires.
+ 
+ type form int
+ 
+@@ -38,10 +38,10 @@
+ 	anchorKey     = "danica-storm-anchor"
+ 	guardKey      = "danica-royal-guard"
+ 	burstBuffKey  = "danica-rite"
+-	willMax       = 100.0 // ESTIMATE
+-	willOtherHit  = 20.0  // ESTIMATE: per Electro/Cryo hit of another active character
+-	willOtherICD  = 30    // ESTIMATE: 0.5s
+-	willOwnHit    = 20.0  // ESTIMATE: per Storm Anchor Normal Attack hit
++	willMax       = 100.0
++	willOtherHit  = 50.0 // per qualifying Electro/Cryo hit of another active character
++	willOtherICD  = 6    // 0.1s
++	willOwnHit    = 25.0 // per Storm Anchor Normal Attack action, at most once
+ 	willOtherKey  = "danica-will-icd"
+ 	guardDur      = 20 * 60 // ESTIMATE
+ 	protectCDKey  = "danica-protect-cd"
+@@ -58,6 +58,7 @@
+ 	will        float64
+ 	form        form
+ 	purgeStacks int // A4 stacks gained from Will to Purge in the current Cleaner form
++	purgeCount  int // total Purges in this Cleaner form, including the entering Purge
+ 	anchorSrc   int
+ 	chorus      []int // C2 Raise a Chorus stacks per party member
+ 	c1Mult      float64
+@@ -117,7 +118,7 @@
+ 	case "guard":
+ 		return c.form == formGuard, nil
+ 	case "purge":
+-		return c.anchorActive() && c.willFull(), nil
++		return c.anchorActive() && c.willFull() && c.form != formGuard, nil
+ 	default:
+ 		return c.Character.Condition(fields)
+ 	}
+@@ -125,7 +126,7 @@
+ 
+ // Will to Purge can be used whenever Will is full, even while Scouring Anchor is on cooldown.
+ func (c *char) ActionReady(a action.Action, p map[string]int) (bool, action.Failure) {
+-	if a == action.ActionSkill && c.anchorActive() && c.willFull() {
++	if a == action.ActionSkill && c.anchorActive() && c.willFull() && c.form != formGuard {
+ 		return true, action.NoFailure
+ 	}
+ 	return c.Character.ActionReady(a, p)
+diff --git a/internal/characters/danica/skill.go b/internal/characters/danica/skill.go
+--- a/internal/characters/danica/skill.go
++++ b/internal/characters/danica/skill.go
+@@ -18,7 +18,7 @@
+ 	purgeHitmark   = 30
+ 	protectHitmark = 18
+ 	skillCD        = 18 * 60
+-	particleCount  = 4
++	particleCount  = 5
+ 	particleICDKey = "danica-particle-icd"
+ )
+ 
+@@ -44,7 +44,7 @@
+ }
+ 
+ func (c *char) Skill(p map[string]int) (action.Info, error) {
+-	if c.anchorActive() && c.willFull() {
++	if c.anchorActive() && c.willFull() && c.form != formGuard {
+ 		return c.purge(1), nil
+ 	}
+ 	ai := info.AttackInfo{
+@@ -116,7 +116,22 @@
+ 	}
+ 	snapCB := c.c6PurgeCrit()
+ 	c.Core.QueueAttack(ai, combat.NewCircleHitOnTarget(c.Core.Combat.PrimaryTarget(), nil, 5), purgeHitmark, purgeHitmark, snapCB)
+-	c.purgeStacks = min(c.purgeStacks+1, 3)
++	c.purgeCount++
++	c.purgeStacks = min(c.purgeCount, 3)
++	if c.purgeCount == 5 {
++		src := c.anchorSrc
++		// Resolve the final Purge hit while Cleaner modifiers still apply;
++		// immediately afterward the current Anchor and attendant form end.
++		c.QueueCharTask(func() {
++			if c.anchorSrc == src && c.form == formCleaner && c.purgeCount == 5 {
++				c.DeleteStatus(anchorKey)
++				c.anchorSrc = -1
++				c.will = 0
++				c.leaveForm()
++				c.ResetNormalCounter()
++			}
++		}, purgeHitmark+1)
++	}
+ 	c.c1OnSpecial()
+ 	c.Core.Log.NewEvent("danica will to purge", glog.LogCharacterEvent, c.Index()).Write("a4_stacks", c.purgeStacks)
+ 	return action.Info{
+@@ -134,6 +149,7 @@
+ 	c.leaveForm()
+ 	c.form = formCleaner
+ 	c.purgeStacks = 0
++	c.purgeCount = 0
+ 	if c.StatusIsActive(burstBuffKey) {
+ 		c.will = willMax // Rite: Cleaner fills Will to Cleanse
+ 	}
+@@ -146,6 +162,10 @@
+ 	c.AddStatus(protectCDKey, protectCD, false)
+ 	c.leaveForm()
+ 	c.form = formGuard
++	// Will to Protect resets the current Storm Anchor duration (not normal recast).
++	c.AddStatus(anchorKey, anchorDur, true)
++	// C2 resets every party member's Chorus when Anchor duration refreshes.
++	c.c2OnAnchor()
+ 	c.AddStatus(guardKey, guardDur, false)
+ 	ai := c.sscAI("Will to Protect", protect[c.TalentLvlSkill()])
+ 	c.Core.QueueAttack(ai, combat.NewCircleHitOnTarget(c.Core.Combat.Player(), nil, 6), protectHitmark, protectHitmark)
+@@ -157,9 +177,14 @@
+ 
+ func (c *char) addAegis(dur int) {
+ 	tl := c.TalentLvlSkill()
++	target := -1
++	if c.form == formCleaner {
++		// The Cleaner Aegis belongs only to Danica and is lost when she leaves the field.
++		target = c.Index()
++	}
+ 	c.aegis = &shield.Tmpl{
+ 		ActorIndex: c.Index(),
+-		Target:     -1,
++		Target:     target,
+ 		Src:        c.Core.F,
+ 		ShieldType: shield.DanicaAegis,
+ 		Name:       "Royal Aegis",
+@@ -176,12 +201,19 @@
+ 		c.DeleteStatus(guardKey)
+ 	case formCleaner:
+ 		c.purgeStacks = 0
+-	}
++		c.purgeCount = 0
++	}
++	c.expireAegis()
++	c.form = formNone
++}
++
++func (c *char) expireAegis() {
+ 	if c.aegis != nil {
+-		c.aegis.Expires = c.Core.F
++		// The shield handler expires on exact frame equality; scheduling next
++		// frame also works if this tick's shield pass already ran.
++		c.aegis.Expires = c.Core.F + 1
+ 		c.aegis = nil
+ 	}
+-	c.form = formNone
+ }
+ 
+ func (c *char) inGuard() bool { return c.form == formGuard && c.StatusIsActive(guardKey) }
+@@ -199,7 +231,7 @@
+ 		if ae.Info.Element != attributes.Electro && ae.Info.Element != attributes.Cryo {
+ 			return
+ 		}
+-		if !c.StatusIsActive(willOtherKey) {
++		if c.form != formCleaner && !c.StatusIsActive(willOtherKey) {
+ 			c.AddStatus(willOtherKey, willOtherICD, false)
+ 			c.addWill(willOtherHit)
+ 		}
+@@ -223,24 +255,23 @@
+ 	}, "danica-anchor-hit")
+ 
+ 	c.Core.Events.Subscribe(event.OnTick, func(...any) {
+-		if c.form == formGuard && !c.StatusIsActive(guardKey) {
++		if c.form != formNone && !c.anchorActive() || c.form == formGuard && !c.StatusIsActive(guardKey) {
+ 			c.leaveForm()
+ 		}
+ 	}, "danica-form-tick")
+ }
+ 
+-// swapHooks: Will to Protect on swap-in with full Will; Cleaner ends when Danica leaves the field.
++// swapHooks: Will to Protect on swap-in with full Will; same Anchor cannot switch from Cleaner to Guard.
+ func (c *char) swapHooks() {
+ 	c.Core.Events.Subscribe(event.OnCharacterSwap, func(args ...any) {
+-		prev := args[0].(int)
+-		next := args[1].(int)
+-		if prev == c.Index() && c.form == formCleaner {
+-			c.leaveForm()
++		prev, next := args[0].(int), args[1].(int)
++		if prev == c.Index() && next != c.Index() && c.form == formCleaner {
++			c.expireAegis()
+ 		}
+ 		if next != c.Index() {
+ 			return
+ 		}
+-		if !c.anchorActive() || c.StatusIsActive(protectCDKey) {
++		if !c.anchorActive() || c.form == formCleaner || c.StatusIsActive(protectCDKey) {
+ 			return
+ 		}
+ 		if c.willFull() || c.c2Protect() {
+diff --git a/internal/characters/flins/burst.go b/internal/characters/flins/burst.go
+--- a/internal/characters/flins/burst.go
++++ b/internal/characters/flins/burst.go
+@@ -74,7 +74,7 @@
+ 		}
+ 
+ 		midHits := 2
+-		if c.Core.Player.GetMoonsignLevel() >= 2 {
++		if c.Core.Player.GetMoonsignLevel() >= 2 && c.Core.Status.Duration(reactable.LcKey) > 0 {
+ 			midHits += 2
+ 		}
+ 
+@@ -88,7 +88,7 @@
+ 		c.Core.QueueAttack(ai, ap, 0, burstHitmarkFinal)
+ 	}, burstHitmarkInitial)
+ 
+-	c.SetCD(action.ActionBurst, 15*60)
++	c.SetCD(action.ActionBurst, 20*60)
+ 
+ 	c.ConsumeEnergy(4)
+ 
+diff --git a/internal/characters/flins/charge.go b/internal/characters/flins/charge.go
+--- a/internal/characters/flins/charge.go
++++ b/internal/characters/flins/charge.go
+@@ -75,7 +75,7 @@
+ 		StrikeType:     attacks.StrikeTypeSlash,
+ 		Element:        attributes.Electro,
+ 		Durability:     25,
+-		Mult:           skillCharge[c.TalentLvlAttack()],
++		Mult:           skillCharge[c.TalentLvlSkill()],
+ 		IgnoreInfusion: true,
+ 	}
+ 
+diff --git a/internal/characters/flins/cons.go b/internal/characters/flins/cons.go
+--- a/internal/characters/flins/cons.go
++++ b/internal/characters/flins/cons.go
+@@ -57,10 +57,9 @@
+ 	if !c.StatusIsActive(c2Key) {
+ 		return nil
+ 	}
+-	c.DeleteStatus(c2Key)
+ 	done := false
+ 	return func(ac info.AttackCB) {
+-		if done {
++		if done || !c.StatusIsActive(c2Key) {
+ 			return
+ 		}
+ 
+@@ -73,6 +72,8 @@
+ 			return
+ 		}
+ 		done = true
++		// Consume only on the first Normal Attack that actually hits an opponent.
++		c.DeleteStatus(c2Key)
+ 
+ 		ai := info.AttackInfo{
+ 			ActorIndex:       c.Index(),
+diff --git a/internal/characters/kokomi/charge.go b/internal/characters/kokomi/charge.go
+--- a/internal/characters/kokomi/charge.go
++++ b/internal/characters/kokomi/charge.go
+@@ -57,8 +57,8 @@
+ 		combat.NewCircleHitOnTarget(c.Core.Combat.PrimaryTarget(), nil, radius),
+ 		chargeHitmark-windup,
+ 		chargeHitmark-windup,
++		// C4 flat Energy is exclusive to Normal Attack hits; CA still heals.
+ 		c.makeBurstHealCB(),
+-		c.makeC4CB(),
+ 	)
+ 
+ 	return action.Info{
+diff --git a/internal/characters/linnea/skill.go b/internal/characters/linnea/skill.go
+--- a/internal/characters/linnea/skill.go
++++ b/internal/characters/linnea/skill.go
+@@ -18,13 +18,14 @@
+ var (
+ 	skillFrames        []int
+ 	skillRecastFrames  []int
++	skillMillionFrames []int
+ 	skillSuperInterval = []int{62, 122, 90}
+ 	skillSequence      = []int{skillPoundAttack, skillPoundAttack, skillHeavyAttack}
+ )
+ 
+ const (
+ 	skillRecastKey  = "linnea-skill-recast"
+-	skillRecastDur  = 0.6 * 60
++	skillRecastDur  = 0.3 * 60
+ 	skillDur        = 25 * 60
+ 	skillSuperPower = "linnea-super-power"
+ 
+@@ -36,8 +37,7 @@
+ 	skillMillionAbil         = "Lumi Million Ton Crush"
+ 	skillOverdriveAbil       = "Lumi Heavy Overdrive Hammer"
+ 
+-	skillCD      = 18 * 60
+-	skillCDStart = 30
++	skillCD = 18 * 60
+ 
+ 	particleICDKey = "linnea-particle-icd"
+ 	particleICD    = 9 * 60
+@@ -57,27 +57,28 @@
+ 	skillRecastFrames = make([]int, len(skillFrames))
+ 	copy(skillRecastFrames, skillFrames)
+ 	skillRecastFrames[action.ActionSkill] = 16
++	skillRecastFrames[action.ActionAttack] = 16
++
++	skillMillionFrames = frames.InitAbilSlice(124)
++	skillMillionFrames[action.ActionAim] = 124
++	skillMillionFrames[action.ActionBurst] = 124
++	skillMillionFrames[action.ActionJump] = 70
++	skillMillionFrames[action.ActionWalk] = 107
++	skillMillionFrames[action.ActionDash] = 70
+ }
+ 
+ func (c *char) Skill(p map[string]int) (action.Info, error) {
+ 	if c.StatusIsActive(skillRecastKey) {
+ 		return c.skillRecast(), nil
+ 	}
+-	c.recastCount = 0
+ 	c.DeleteStatus(skillStandardPower)
+ 	c.DeleteStatus(skillSuperPower)
+ 
++	c.recastCount = 0
+ 	src := c.Core.F
+-	c.skillRecastSrc = src
+-	c.QueueCharTask(func() {
+-		if c.skillRecastSrc != src {
+-			return
+-		}
+-		c.summonLumiSuper(src)
+-	}, skillRecastDur)
+-
++	c.scheduleSummonLumiSuperUnlessRecast(src, skillFrames[action.ActionSkill])
++	c.SetCD(action.ActionSkill, skillCD)
+ 	c.c1OnSkill()
+-	c.SetCDWithDelay(action.ActionSkill, skillCD, skillCDStart)
+ 
+ 	return action.Info{
+ 		Frames:          frames.NewAbilFunc(skillFrames),
+@@ -90,28 +91,39 @@
+ func (c *char) skillRecast() action.Info {
+ 	c.recastCount++
+ 	src := c.Core.F
+-	c.skillRecastSrc = src
+-
+-	if c.recastCount == 3 {
++
++	if c.recastCount == 4 {
+ 		c.DeleteStatus(skillRecastKey)
+ 		c.summonLumiUltimate(src)
+-		c.SetCDWithDelay(action.ActionSkill, skillCD, skillCDStart)
+-	} else {
+-		c.AddStatus(skillRecastKey, skillRecastDur, true)
+-		c.QueueCharTask(func() {
+-			if c.skillRecastSrc != src {
+-				return
+-			}
+-			c.summonLumiSuper(src)
+-		}, skillRecastDur)
+-	}
++
++		return action.Info{
++			Frames:          frames.NewAbilFunc(skillMillionFrames),
++			AnimationLength: skillMillionFrames[action.InvalidAction],
++			CanQueueAfter:   skillMillionFrames[action.ActionDash],
++			State:           action.SkillState,
++		}
++	}
++
++	c.scheduleSummonLumiSuperUnlessRecast(src, skillRecastFrames[action.ActionSkill])
+ 
+ 	return action.Info{
+ 		Frames:          frames.NewAbilFunc(skillRecastFrames),
+ 		AnimationLength: skillRecastFrames[action.InvalidAction],
+-		CanQueueAfter:   skillRecastFrames[action.ActionSkill],
++		CanQueueAfter:   skillRecastFrames[action.ActionSwap],
+ 		State:           action.SkillState,
+ 	}
++}
++
++func (c *char) scheduleSummonLumiSuperUnlessRecast(src, animLength int) {
++	c.AddStatus(skillRecastKey, skillRecastDur+animLength, true)
++	c.skillRecastSrc = src
++	recastCount := c.recastCount
++	c.QueueCharTask(func() {
++		if c.skillRecastSrc != src || recastCount != c.recastCount {
++			return
++		}
++		c.summonLumiSuper(src)
++	}, skillRecastDur+animLength)
+ }
+ 
+ func (c *char) lumiAttackStandard(src int) {
+diff --git a/internal/characters/mitya/beacons.go b/internal/characters/mitya/beacons.go
+--- a/internal/characters/mitya/beacons.go
++++ b/internal/characters/mitya/beacons.go
+@@ -57,7 +57,15 @@
+ 		}
+ 		return
+ 	}
+-	c.beacons = append(c.beacons, c.Core.F+c.beaconDur())
++	// A newly created, carried beacon refreshes the lifetime of all carried
++	// beacons, as specified by the character's Gradient Beacon mechanic.
++	// The capped/overflow case is handled separately above.
++	expiry := c.Core.F + c.beaconDur()
++	for i := range c.beacons {
++		c.beacons[i] = expiry
++	}
++	c.beacons = append(c.beacons, expiry)
++	reactable.RefreshBeaconPolestarField(c.Core, c.beaconDur())
+ 	c.a1OnBeacon()
+ 	c.c1OnBeacon()
+ 	c.Core.Log.NewEvent("mitya gains gradient beacon", glog.LogCharacterEvent, c.Index()).
+diff --git a/internal/characters/mitya/charge.go b/internal/characters/mitya/charge.go
+--- a/internal/characters/mitya/charge.go
++++ b/internal/characters/mitya/charge.go
+@@ -112,6 +112,31 @@
+ 	c.Core.QueueAttack(ai, ap, detonationHitmark, detonationHitmark)
+ 
+ 	tl := c.TalentLvlAttack()
++	// At C6 a consumed beacon can immediately create another. For a fully held
++	// detonation, continue until the live beacon queue is exhausted rather than
++	// freezing the number of hits at button press. Keep explicit limits and
++	// pre-C6 trajectories unchanged.
++	if c.Base.Cons >= 6 && p["beacons"] <= 0 {
++		total := detonationHitmark + detonationFirstSSC + detonationRecovery
++		var tick func(int)
++		tick = func(offset int) {
++			if !c.takeBeacon() {
++				return
++			}
++			c.sscHit("Gradient Detonation Beacon", detonationSSC[tl], ap, 0)
++			total = offset + detonationRecovery
++			c.Core.Player.SetActionLength(total, total)
++			c.QueueCharTask(func() { tick(offset + detonationSSCGap) }, detonationSSCGap)
++		}
++		first := detonationHitmark + detonationFirstSSC
++		c.QueueCharTask(func() { tick(first) }, first)
++		return action.Info{
++			Frames:          func(action.Action) int { return total },
++			AnimationLength: total,
++			CanQueueAfter:   total,
++			State:           action.ChargeAttackState,
++		}, nil
++	}
+ 	for i := 0; i < n; i++ {
+ 		c.QueueCharTask(func() {
+ 			if !c.takeBeacon() {
+diff --git a/internal/characters/mitya/skill.go b/internal/characters/mitya/skill.go
+--- a/internal/characters/mitya/skill.go
++++ b/internal/characters/mitya/skill.go
+@@ -59,7 +59,7 @@
+ 		ActorIndex: c.Index(),
+ 		Abil:       "Principle: Variable Detection (Tap)",
+ 		AttackTag:  attacks.AttackTagElementalArt,
+-		ICDTag:     attacks.ICDTagElementalArt,
++		ICDTag:     attacks.ICDTagNone,
+ 		ICDGroup:   attacks.ICDGroupDefault,
+ 		StrikeType: attacks.StrikeTypeDefault,
+ 		Element:    attributes.Electro,
+@@ -156,14 +156,15 @@
+ 		if c.coreAtkSrc != src || c.core != coreSteady {
+ 			return
+ 		}
+-		// Every core hit applies Electro: in-game the reaction tracker shows 25-26 Stellar-Conduct
+-		// reactions from Mitya in 60s with him mostly off-field, about one per core hit. The shared
+-		// Elemental Art ICD would allow only every other hit (about 13-15 per 60s).
++		// Current release data (Alioth Attack ICD table) and current Mobalytics
++		// guide agree that the periodic core has standard 3-hit/2.5s ICD.
++		// The separate entry E has no ICD, so it does not consume core ICD.
++		// The older 60s aggregate reaction count was not isolated per hit.
+ 		ai := info.AttackInfo{
+ 			ActorIndex: c.Index(),
+ 			Abil:       "Steady State Core",
+ 			AttackTag:  attacks.AttackTagElementalArt,
+-			ICDTag:     attacks.ICDTagNone,
++			ICDTag:     attacks.ICDTagElementalArt,
+ 			ICDGroup:   attacks.ICDGroupDefault,
+ 			StrikeType: attacks.StrikeTypeDefault,
+ 			Element:    attributes.Electro,
+diff --git a/internal/characters/mualani/attack.go b/internal/characters/mualani/attack.go
+--- a/internal/characters/mualani/attack.go
++++ b/internal/characters/mualani/attack.go
+@@ -126,7 +126,7 @@
+ 
+ 	c.QueueCharTask(func() {
+ 		c.momentumStacks = 0
+-		mult := bite[c.TalentLvlSkill()] + momentumBonus[c.TalentLvlSkill()]*float64(momentumStacks) + c.c1()
++		mult := bite[c.TalentLvlSkill()] + momentumBonus[c.TalentLvlSkill()]*float64(momentumStacks)
+ 		ai := info.AttackInfo{
+ 			ActorIndex:     c.Index(),
+ 			Abil:           fmt.Sprintf("Sharky's Bite (%v momentum)", momentumStacks),
+@@ -139,9 +139,12 @@
+ 			Durability:     25,
+ 		}
+ 
++		// C1 and the A1 Puffer are exclusive to full (3-momentum) Surging Bites.
++		var pufferCB info.AttackCBFunc
+ 		if momentumStacks >= 3 {
+ 			ai.Abil = "Sharky's Surging Bite"
+-			mult += surgingBite[c.TalentLvlSkill()]
++			mult += surgingBite[c.TalentLvlSkill()] + c.c1()
++			pufferCB = c.a1cb()
+ 		}
+ 
+ 		primaryEnemy, ok := c.Core.Combat.PrimaryTarget().(info.Enemy)
+@@ -155,6 +158,8 @@
+ 				ap,
+ 				func(e info.Enemy) bool { return e.StatusIsActive(markedAsPreyKey) && e != primaryEnemy },
+ 			)
++			// Skill hits at most five additional marked opponents with missiles.
++			enemiesMissile = enemiesMissile[:min(len(enemiesMissile), 5)]
+ 			neighbours := len(enemiesMissile)
+ 			mult *= max(1.00-0.14*float64(neighbours), 0.72)
+ 		}
+@@ -167,7 +172,7 @@
+ 			0,
+ 			c.particleCB,
+ 			c.removeEnemyMarkCB,
+-			c.a1cb(),
++			pufferCB,
+ 		)
+ 
+ 		ai.Abil = "Shark Missile"
+diff --git a/internal/characters/neuvillette/charge.go b/internal/characters/neuvillette/charge.go
+--- a/internal/characters/neuvillette/charge.go
++++ b/internal/characters/neuvillette/charge.go
+@@ -282,7 +282,9 @@
+ 		if c.chargeJudgeStartF != src {
+ 			return
+ 		}
+-		if c.Core.F > c.chargeJudgeStartF+c.chargeJudgeDur {
++		// tickAnimLength stops advancing at an explicit early-cancel tick.
++		// Only drain HP while the beam is still active, not after the cancel.
++		if c.Core.F > c.chargeJudgeStartF+c.chargeJudgeDur || c.Core.F > c.chargeJudgeStartF+c.tickAnimLength {
+ 			return
+ 		}
+ 		if c.CurrentHPRatio() > 0.5 {
+diff --git a/internal/characters/odette/cons.go b/internal/characters/odette/cons.go
+--- a/internal/characters/odette/cons.go
++++ b/internal/characters/odette/cons.go
+@@ -250,11 +250,11 @@
+ 			radianceNone:
+ 			ai.Abil += stellarConductText
+ 			ai.AttackTag = attacks.AttackTagDirectStellarConduct
+-			ai.Mult = 0.66
++			ai.Mult = 0.66 * c.a4StellarGlimmerMult()
+ 		case radianceStellarSwirl:
+ 			ai.Abil += stellarSwirlText
+ 			ai.AttackTag = attacks.AttackTagDirectStellarSwirl
+-			ai.Mult = 0.99
++			ai.Mult = 0.99 * c.a4StellarGlimmerMult()
+ 		default:
+ 			return
+ 		}
+diff --git a/internal/characters/prune/asc.go b/internal/characters/prune/asc.go
+--- a/internal/characters/prune/asc.go
++++ b/internal/characters/prune/asc.go
+@@ -199,7 +199,7 @@
+ 	}
+ 
+ 	for i := event.ReactionEventStartDelim + 1; i < event.ReactionEventEndDelim; i++ {
+-		isSwirl := i == event.OnSwirlCryo || i == event.OnSwirlElectro || i == event.OnSwirlHydro || i == event.OnSwirlPyro
++		isSwirl := i == event.OnSwirlCryo || i == event.OnSwirlElectro || i == event.OnSwirlHydro || i == event.OnSwirlPyro || i == event.OnStellarSwirl
+ 		c.Core.Events.Subscribe(i, reactionCB(isSwirl), "prune-hex")
+ 	}
+ }
+diff --git a/internal/characters/shenhe/cons.go b/internal/characters/shenhe/cons.go
+--- a/internal/characters/shenhe/cons.go
++++ b/internal/characters/shenhe/cons.go
+@@ -40,7 +40,9 @@
+ 			return
+ 		}
+ 
+-		if !atk.Info.AttackTag.IsStellarReact() {
++		// Centered Spirit buffs Cryo CRIT damage; the initial Anemo
++		// Stellar Swirl hit must not receive the bonus.
++		if !atk.Info.AttackTag.IsStellarReact() || atk.Info.Element != attributes.Cryo {
+ 			return
+ 		}
+ 
+diff --git a/internal/characters/valeriy/attack.go b/internal/characters/valeriy/attack.go
+--- a/internal/characters/valeriy/attack.go
++++ b/internal/characters/valeriy/attack.go
+@@ -36,6 +36,10 @@
+ }
+ 
+ func (c *char) Attack(p map[string]int) (action.Info, error) {
++	if c.momentum >= mortarThreshold && c.mortarNormalUntil > 0 && c.Core.F <= c.mortarNormalUntil {
++		c.mortarNormalUntil = 0
++		return c.mortar()
++	}
+ 	n := c.NormalCounter
+ 	ai := info.AttackInfo{
+ 		ActorIndex: c.Index(),
+diff --git a/internal/characters/valeriy/burst.go b/internal/characters/valeriy/burst.go
+--- a/internal/characters/valeriy/burst.go
++++ b/internal/characters/valeriy/burst.go
+@@ -64,6 +64,9 @@
+ 		}, shellStart+i*shellInterval)
+ 	}
+ 
++	// Q -> N is an explicit in-game combo. The effect frame anchors the grace,
++	// rather than the initial input (which would expire during the burst lock).
++	c.mortarNormalUntil = c.Core.F + burstHitmark + mortarNormalWindow
+ 	c.SetCD(action.ActionBurst, burstCD)
+ 	c.ConsumeEnergy(5)
+ 	return action.Info{
+diff --git a/internal/characters/valeriy/skill.go b/internal/characters/valeriy/skill.go
+--- a/internal/characters/valeriy/skill.go
++++ b/internal/characters/valeriy/skill.go
+@@ -74,6 +74,8 @@
+ 		})
+ 		c.c2OnSkill()
+ 	}, skillMomentumDelay)
++	// Anchor the conversion grace to the measured skill effect frame.
++	c.mortarNormalUntil = c.Core.F + skillMomentumDelay + mortarNormalWindow
+ 	c.SetCDWithDelay(action.ActionSkill, skillCD, 2)
+ 
+ 	return action.Info{
+diff --git a/internal/characters/valeriy/valeriy.go b/internal/characters/valeriy/valeriy.go
+--- a/internal/characters/valeriy/valeriy.go
++++ b/internal/characters/valeriy/valeriy.go
+@@ -18,20 +18,22 @@
+ // 2026-11-29 (shells fall at slightly irregular times; modeled as the average). Particles measured 2026-11-29.
+ 
+ const (
+-	momentumMax     = 100.0
+-	momentumSkill   = 40.0
+-	mortarThreshold = 40.0
++	momentumMax        = 100.0
++	momentumSkill      = 40.0
++	mortarThreshold    = 40.0
++	mortarNormalWindow = 48 // documented 0.8s after the skill/burst effect
+ )
+ 
+ type char struct {
+ 	*tmpl.Character
+-	momentum      float64
+-	usedFirstE    bool
+-	directive     int // Offensive Directive stacks left
+-	directiveEnd  int
+-	directiveUsed float64 // momentum consumed by the mortar that granted the stacks (A4)
+-	shellUntil    int
+-	a1Gained      float64
++	momentum          float64
++	usedFirstE        bool
++	mortarNormalUntil int
++	directive         int // Offensive Directive stacks left
++	directiveEnd      int
++	directiveUsed     float64 // momentum consumed by the mortar that granted the stacks (A4)
++	shellUntil        int
++	a1Gained          float64
+ }
+ 
+ func NewChar(s *core.Core, w *character.CharWrapper, p info.CharacterProfile) error {
+diff --git a/internal/characters/varesa/cons.go b/internal/characters/varesa/cons.go
+--- a/internal/characters/varesa/cons.go
++++ b/internal/characters/varesa/cons.go
+@@ -39,10 +39,9 @@
+ 	c.AddAttackMod(character.AttackMod{
+ 		Base: modifier.NewBase("varesa-c4", -1),
+ 		Amount: func(atk *info.AttackEvent, t info.Target) []float64 {
+-			if atk.Info.AttackTag != attacks.AttackTagElementalBurst && atk.Info.Abil != kablamAbil {
+-				return nil
+-			}
+-			if !c.nightsoulState.HasBlessing() && !c.StatusIsActive(apexState) {
++			// Burst variant is selected at cast; its own generated Nightsoul before
++			// the hit must not retroactively qualify an ordinary Flying Kick.
++			if atk.Info.Abil != "Fiery Passion Flying Kick" && atk.Info.Abil != kablamAbil {
+ 				return nil
+ 			}
+ 			return m
+@@ -96,7 +95,7 @@
+ 		Amount: func(atk *info.AttackEvent, t info.Target) []float64 {
+ 			switch {
+ 			case atk.Info.AttackTag == attacks.AttackTagElementalBurst:
+-			case atk.Info.AttackTag == attacks.AttackTagPlunge && atk.Info.Durability > 0: // TODO: collision?
++			case atk.Info.AttackTag == attacks.AttackTagPlunge: // includes plunge collisions
+ 			default:
+ 				return nil
+ 			}
+diff --git a/internal/tests/characters/breezeborne_party_order_test.go b/internal/tests/characters/breezeborne_party_order_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/tests/characters/breezeborne_party_order_test.go
+@@ -0,0 +1,100 @@
++package characters
++
++import (
++	"fmt"
++	"math"
++	"testing"
++
++	_ "github.com/genshinsim/gcsim/internal/characters/fischl"
++	_ "github.com/genshinsim/gcsim/internal/characters/odette"
++	_ "github.com/genshinsim/gcsim/internal/weapons/bow/breezebornerefrain"
++	"github.com/genshinsim/gcsim/pkg/core/attacks"
++	"github.com/genshinsim/gcsim/pkg/core/event"
++	"github.com/genshinsim/gcsim/pkg/core/info"
++	"github.com/genshinsim/gcsim/pkg/core/keys"
++	"github.com/genshinsim/gcsim/pkg/testhelper"
++)
++
++// The weapon buff applies to nearby party members after three Skill/Burst
++// hits; declaration order must not affect eligibility. KQM TCL weapons/bows.
++func TestBreezeborneRefrainPartyOrder(t *testing.T) {
++	for _, r := range []int{1, 5} {
++		for _, holderFirst := range []bool{true, false} {
++			t.Run(fmt.Sprintf("R%d-holderFirst=%t", r, holderFirst), func(t *testing.T) {
++				c, targets := makeCore(1)
++				holder := testhelper.DefaultProfile(keys.Fischl, keys.BreezeborneRefrain)
++				holder.Weapon.Refine = r
++				holder.Weapon.Level = 90
++				holder.Weapon.MaxLevel = 90
++				recipient := testhelper.DefaultProfile(keys.Odette, testhelper.TestWeaponKey)
++				var holderIdx, recipientIdx int
++				add := func(p info.CharacterProfile) int {
++					i, err := c.AddChar(p)
++					if err != nil {
++						t.Fatal(err)
++					}
++					return i
++				}
++				if holderFirst {
++					holderIdx = add(holder)
++					recipientIdx = add(recipient)
++				} else {
++					recipientIdx = add(recipient)
++					holderIdx = add(holder)
++				}
++				c.Player.SetActive(recipientIdx) // off-field holder may gain stacks
++				if err := c.Init(); err != nil {
++					t.Fatal(err)
++				}
++				check := func(want float64) {
++					for _, idx := range []int{recipientIdx, holderIdx} {
++						receive := c.Player.ByIndex(idx)
++						for _, tag := range []attacks.AttackTag{attacks.AttackTagDirectStellarConduct, attacks.AttackTagDirectStellarSwirl, attacks.AttackTagReactionStellarSwirl} {
++							got := receive.ReactBonus(info.AttackInfo{ActorIndex: idx, AttackTag: tag})
++							if math.Abs(got-want) > 1e-8 {
++								t.Errorf("tag %v got %.3f want %.3f", tag, got, want)
++							}
++						}
++						got := receive.ReactBonus(info.AttackInfo{ActorIndex: idx, AttackTag: attacks.AttackTagNormal})
++						if math.Abs(got) > 1e-8 {
++							t.Errorf("unrelated normal damage gain %.3f", got)
++						}
++					}
++				}
++				check(0)
++				a := &info.AttackEvent{Info: info.AttackInfo{ActorIndex: holderIdx, AttackTag: attacks.AttackTagElementalArt}}
++				for i := 0; i < 3; i++ {
++					c.Events.Emit(event.OnEnemyHit, targets[0], a)
++					if i == 0 {
++						c.Events.Emit(event.OnEnemyHit, targets[0], a)
++					} // same frame, ICD blocks duplicate
++					if i < 2 {
++						check(0)
++						for range 3 {
++							advanceCoreFrame(c)
++						}
++					}
++				}
++				check(.18 + .06*float64(r))
++				for range 3 {
++					advanceCoreFrame(c)
++				}
++				c.Events.Emit(event.OnEnemyHit, targets[0], a) // active window cannot store new stacks
++				for range 718 {
++					advanceCoreFrame(c)
++				}
++				check(0)
++				for i := 0; i < 3; i++ {
++					c.Events.Emit(event.OnEnemyHit, targets[0], a)
++					if i < 2 {
++						check(0)
++						for range 3 {
++							advanceCoreFrame(c)
++						}
++					}
++				}
++				check(.18 + .06*float64(r))
++			})
++		}
++	}
++}
+diff --git a/internal/tests/characters/flower_wreathed_feathers_test.go b/internal/tests/characters/flower_wreathed_feathers_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/tests/characters/flower_wreathed_feathers_test.go
+@@ -0,0 +1,63 @@
++package characters
++
++import (
++	"math"
++	"testing"
++
++	_ "github.com/genshinsim/gcsim/internal/characters/ganyu"
++	_ "github.com/genshinsim/gcsim/internal/weapons/bow/flowerwreathedfeathers"
++	"github.com/genshinsim/gcsim/pkg/core/action"
++	"github.com/genshinsim/gcsim/pkg/core/attacks"
++	"github.com/genshinsim/gcsim/pkg/core/attributes"
++	"github.com/genshinsim/gcsim/pkg/core/info"
++	"github.com/genshinsim/gcsim/pkg/core/keys"
++	"github.com/genshinsim/gcsim/pkg/testhelper"
++)
++
++func TestFlowerWreathedFeathersAimingTimeStacks(t *testing.T) {
++	c, targets := makeCore(1)
++	p := testhelper.DefaultProfile(keys.Ganyu, keys.FlowerWreathedFeathers)
++	p.Weapon.Refine = 1
++	idx, err := c.AddChar(p)
++	if err != nil {
++		t.Fatal(err)
++	}
++	c.Player.SetActive(idx)
++	if err := c.Init(); err != nil {
++		t.Fatal(err)
++	}
++	c.Combat.DefaultTarget = targets[0].Key()
++	ch := c.Player.ByIndex(idx)
++	bonus := func() float64 {
++		a := &info.AttackEvent{Info: info.AttackInfo{ActorIndex: idx, Element: attributes.Cryo, AttackTag: attacks.AttackTagExtra}}
++		ch.ApplyAttackMods(a, targets[0])
++		return a.Snapshot.Stats[attributes.DmgP]
++	}
++	want := func(value float64, label string) {
++		if v := bonus(); math.Abs(v-value) > 1e-8 {
++			t.Errorf("%s: got %.3f want %.3f", label, v, value)
++		}
++	}
++	advanceCoreFrame(c)
++	c.Player.Exec(action.ActionAim, keys.Ganyu, map[string]int{})
++	for range 65 {
++		advanceCoreFrame(c)
++	}
++	want(.12, "two stacks after 65 aiming frames")
++	for range 30 {
++		advanceCoreFrame(c)
++	}
++	want(.18, "three stacks before first Frostflake release")
++	for !c.Player.CanQueueNextAction() {
++		advanceCoreFrame(c)
++	}
++	c.Player.Exec(action.ActionAim, keys.Ganyu, map[string]int{})
++	for range 95 {
++		advanceCoreFrame(c)
++	}
++	want(.36, "six stacks by second Frostflake release")
++	for range 650 {
++		advanceCoreFrame(c)
++	}
++	want(0, "buff expires after 10 seconds outside aim")
++}
+diff --git a/internal/tests/characters/kokomi_c4_energy_test.go b/internal/tests/characters/kokomi_c4_energy_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/tests/characters/kokomi_c4_energy_test.go
+@@ -0,0 +1,67 @@
++package characters
++
++import (
++	"testing"
++
++	_ "github.com/genshinsim/gcsim/internal/characters/kokomi"
++	"github.com/genshinsim/gcsim/pkg/core/action"
++	"github.com/genshinsim/gcsim/pkg/core/attacks"
++	"github.com/genshinsim/gcsim/pkg/core/event"
++	"github.com/genshinsim/gcsim/pkg/core/info"
++	"github.com/genshinsim/gcsim/pkg/core/keys"
++	"github.com/genshinsim/gcsim/pkg/testhelper"
++)
++
++func TestKokomiC4EnergyOnlyOnNormalAttacks(t *testing.T) {
++	c, targets := makeCore(1)
++	p := testhelper.DefaultProfile(keys.SangonomiyaKokomi, testhelper.TestWeaponKey)
++	p.Base.Cons = 4
++	idx, err := c.AddChar(p)
++	if err != nil {
++		t.Fatal(err)
++	}
++	c.Player.SetActive(idx)
++	if err := c.Init(); err != nil {
++		t.Fatal(err)
++	}
++	c.Combat.DefaultTarget = targets[0].Key()
++	char := c.Player.ByIndex(idx)
++	advanceCoreFrame(c)
++	c.Player.Exec(action.ActionBurst, keys.SangonomiyaKokomi, map[string]int{})
++	for range 100 {
++		advanceCoreFrame(c)
++	}
++	hit := false
++	tag := attacks.AttackTagExtra
++	c.Events.Subscribe(event.OnEnemyDamage, func(args ...any) {
++		atk := args[1].(*info.AttackEvent)
++		if atk.Info.ActorIndex == idx && atk.Info.AttackTag == tag {
++			hit = true
++		}
++	}, "kokomi-c4-test-observe-hit")
++	c.Player.Exec(action.ActionCharge, keys.SangonomiyaKokomi, map[string]int{})
++	for j := 0; !hit && j < 120; j++ {
++		advanceCoreFrame(c)
++	}
++	if !hit {
++		t.Fatal("charged attack did not hit")
++	}
++	if char.StatusIsActive("kokomi-c4-icd") {
++		t.Error("charged attack improperly triggered C4 energy")
++	}
++	for range 50 {
++		advanceCoreFrame(c)
++	}
++	hit = false
++	tag = attacks.AttackTagNormal
++	c.Player.Exec(action.ActionAttack, keys.SangonomiyaKokomi, map[string]int{})
++	for j := 0; !hit && j < 120; j++ {
++		advanceCoreFrame(c)
++	}
++	if !hit {
++		t.Fatal("normal attack did not hit")
++	}
++	if !char.StatusIsActive("kokomi-c4-icd") {
++		t.Error("normal attack failed to trigger C4 energy")
++	}
++}
+diff --git a/internal/tests/characters/shenhe_stellar_c2_test.go b/internal/tests/characters/shenhe_stellar_c2_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/tests/characters/shenhe_stellar_c2_test.go
+@@ -0,0 +1,62 @@
++package characters
++
++import (
++	"math"
++	"testing"
++
++	_ "github.com/genshinsim/gcsim/internal/characters/shenhe"
++	_ "github.com/genshinsim/gcsim/internal/characters/sucrose"
++	"github.com/genshinsim/gcsim/pkg/core/action"
++	"github.com/genshinsim/gcsim/pkg/core/attacks"
++	"github.com/genshinsim/gcsim/pkg/core/attributes"
++	"github.com/genshinsim/gcsim/pkg/core/event"
++	"github.com/genshinsim/gcsim/pkg/core/info"
++	"github.com/genshinsim/gcsim/pkg/core/keys"
++	"github.com/genshinsim/gcsim/pkg/testhelper"
++)
++
++func TestShenheC2StellarCritDamageRespectsElement(t *testing.T) {
++	c, targets := makeCore(1)
++	shenhe := testhelper.DefaultProfile(keys.Shenhe, testhelper.TestWeaponKey)
++	shenhe.Base.Cons = 2
++	shenheIdx, err := c.AddChar(shenhe)
++	if err != nil {
++		t.Fatal(err)
++	}
++	sucroseIdx, err := c.AddChar(testhelper.DefaultProfile(keys.Sucrose, testhelper.TestWeaponKey))
++	if err != nil {
++		t.Fatal(err)
++	}
++	c.Player.SetActive(shenheIdx)
++	if err := c.Init(); err != nil {
++		t.Fatal(err)
++	}
++	c.Combat.DefaultTarget = targets[0].Key()
++	advanceCoreFrame(c)
++	c.Player.Exec(action.ActionBurst, keys.Shenhe, map[string]int{})
++	for range 125 {
++		advanceCoreFrame(c)
++	}
++	c.Player.SetActive(sucroseIdx)
++	for range 40 {
++		advanceCoreFrame(c)
++	}
++	if !c.Player.ByIndex(sucroseIdx).StatusIsActive("shenhe-c2") {
++		t.Fatal("Shenhe C2 not active for the test")
++	}
++	run := func(ele attributes.Element, tag attacks.AttackTag, want float64) {
++		a := &info.AttackEvent{Info: info.AttackInfo{ActorIndex: sucroseIdx, Element: ele, AttackTag: tag}}
++		a.Snapshot.Stats[attributes.CD] = 1
++		c.Events.Emit(event.OnSpecialReactionAttack, targets[0], a)
++		if math.Abs(a.Snapshot.Stats[attributes.CD]-want) > 1e-8 {
++			t.Errorf("element %v tag %v: got crit damage %.2f, want %.2f", ele, tag, a.Snapshot.Stats[attributes.CD], want)
++		}
++	}
++	run(attributes.Anemo, attacks.AttackTagReactionStellarSwirl, 1)
++	run(attributes.Cryo, attacks.AttackTagReactionStellarSwirl, 1.15)
++	run(attributes.Cryo, attacks.AttackTagNormal, 1)
++	for range 1200 {
++		advanceCoreFrame(c)
++	}
++	run(attributes.Cryo, attacks.AttackTagReactionStellarSwirl, 1)
++}
+diff --git a/internal/tests/characters/sigewinne_heartstrings_test.go b/internal/tests/characters/sigewinne_heartstrings_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/tests/characters/sigewinne_heartstrings_test.go
+@@ -0,0 +1,47 @@
++package characters
++
++import (
++	"testing"
++
++	_ "github.com/genshinsim/gcsim/internal/characters/sigewinne"
++	_ "github.com/genshinsim/gcsim/internal/weapons/bow/heartstrings"
++	"github.com/genshinsim/gcsim/pkg/core/keys"
++	"github.com/genshinsim/gcsim/pkg/testhelper"
++)
++
++// HPDebt events emit previous minus current debt. Clamped zero changes are
++// still emitted by ordinary healing; Remedy must only activate on an increase.
++func TestHeartstringsRequiresActualBondOfLifeIncrease(t *testing.T) {
++	c, _ := makeCore(1)
++	p := testhelper.DefaultProfile(keys.Sigewinne, keys.SilvershowerHeartstrings)
++	idx, err := c.AddChar(p)
++	if err != nil {
++		t.Fatal(err)
++	}
++	c.Player.SetActive(idx)
++	if err := c.Init(); err != nil {
++		t.Fatal(err)
++	}
++	ch := c.Player.ByIndex(idx)
++	ch.ModifyHPDebtByAmount(-100)
++	if ch.CurrentHPDebt() != 0 || ch.StatusIsActive("heartstrings-bond") {
++		t.Fatal("ordinary zero-Bond healing granted a Remedy stack")
++	}
++	ch.ModifyHPDebtByAmount(100)
++	if ch.CurrentHPDebt() != 100 || !ch.StatusIsActive("heartstrings-bond") {
++		t.Fatal("actual Bond increase did not grant a Remedy stack")
++	}
++	expiry := ch.StatusExpiry("heartstrings-bond")
++	advanceCoreFrame(c)
++	ch.ModifyHPDebtByAmount(-100)
++	if ch.CurrentHPDebt() != 0 || ch.StatusExpiry("heartstrings-bond") != expiry {
++		t.Fatal("clearing Bond refreshed the Remedy stack")
++	}
++	for c.F <= expiry {
++		advanceCoreFrame(c)
++	}
++	ch.ModifyHPDebtByAmount(-100)
++	if ch.StatusIsActive("heartstrings-bond") {
++		t.Fatal("zero-Bond healing resurrected expired Remedy stack")
++	}
++}
+diff --git a/internal/weapons/bow/breezebornerefrain/breezebornerefrain.go b/internal/weapons/bow/breezebornerefrain/breezebornerefrain.go
+--- a/internal/weapons/bow/breezebornerefrain/breezebornerefrain.go
++++ b/internal/weapons/bow/breezebornerefrain/breezebornerefrain.go
+@@ -13,25 +13,52 @@
+ const (
+ 	erBufffKey      = "breezeborne-refrain-er"
+ 	viperKey        = "thus-lied-the-viper"
++	viperModKey     = "breezeborne-refrain-stellar"
+ 	hymnStackICDKey = "hymn-of-the-pure-stack-icd"
+ )
+ 
+ type Weapon struct {
+ 	Index        int
+ 	stackCounter int
++	core         *core.Core
++	holder       *character.CharWrapper
++	stellarBuff  float64
+ }
+ 
+ func (w *Weapon) SetIndex(idx int) { w.Index = idx }
+-func (w *Weapon) Init() error      { return nil }
++
++func (w *Weapon) Init() error {
++	// The full party exists only after every character and weapon has been
++	// constructed. The permanent modifier and 12-second proc status must
++	// use different keys; StatusIsActive looks up keys independently of type.
++	// TODO: how does this work with multiple holders that are different refine levels?
++	for _, ch := range w.core.Player.Chars() {
++		ch.AddReactBonusMod(character.ReactBonusMod{
++			Base: modifier.NewBase(viperModKey, -1),
++			Amount: func(ai info.AttackInfo) float64 {
++				if !w.holder.StatusIsActive(viperKey) {
++					return 0
++				}
++				switch ai.AttackTag {
++				case attacks.AttackTagDirectStellarConduct,
++					attacks.AttackTagDirectStellarSwirl,
++					attacks.AttackTagReactionStellarSwirl:
++					return w.stellarBuff
++				default:
++					return 0
++				}
++			},
++		})
++	}
++	return nil
++}
+ 
+ func NewWeapon(c *core.Core, char *character.CharWrapper, p info.WeaponProfile) (info.Weapon, error) {
+-	w := &Weapon{}
+ 	r := p.Refine
++	w := &Weapon{core: c, holder: char, stellarBuff: 0.18 + 0.06*float64(r)}
+ 
+ 	erBuff := make([]float64, attributes.EndStatType)
+ 	erBuff[attributes.ER] = 0.15 + float64(r)*0.05
+-
+-	stellarBuff := 0.18 + 0.06*float64(r)
+ 
+ 	char.AddStatMod(character.StatMod{
+ 		Base: modifier.NewBase(erBufffKey, -1),
+@@ -39,27 +66,6 @@
+ 			return erBuff
+ 		},
+ 	})
+-
+-	// TODO: how does this work with multiple holders that are different refine levels?
+-	for _, ch := range c.Player.Chars() {
+-		ch.AddReactBonusMod(character.ReactBonusMod{
+-			Base: modifier.NewBase(viperKey, -1),
+-			Amount: func(ai info.AttackInfo) float64 {
+-				if !char.StatusIsActive(viperKey) {
+-					return 0
+-				}
+-				switch ai.AttackTag {
+-				case
+-					attacks.AttackTagDirectStellarConduct,
+-					attacks.AttackTagDirectStellarSwirl,
+-					attacks.AttackTagReactionStellarSwirl:
+-					return stellarBuff
+-				default:
+-					return 0
+-				}
+-			},
+-		})
+-	}
+ 
+ 	onSkillOrBurstHit := func(args ...any) {
+ 		atk, ok := args[1].(*info.AttackEvent)
+diff --git a/internal/weapons/bow/cloudforged/cloudforged.go b/internal/weapons/bow/cloudforged/cloudforged.go
+--- a/internal/weapons/bow/cloudforged/cloudforged.go
++++ b/internal/weapons/bow/cloudforged/cloudforged.go
+@@ -26,13 +26,7 @@
+ 	refine := p.Refine
+ 
+ 	m := make([]float64, attributes.EndStatType)
+-	c.Events.Subscribe(event.OnEnergyChange, func(args ...any) {
+-		index := args[0].(*character.CharWrapper).Index()
+-		amount := args[2].(float64)
+-
+-		if char.Index() != index || amount >= 0 {
+-			return
+-		}
++	trigger := func() {
+ 		if !char.StatModIsActive(buffKey) {
+ 			w.stacks = 0
+ 		}
+@@ -47,7 +41,22 @@
+ 				return m
+ 			},
+ 		})
+-	}, fmt.Sprintf("cloudforged-%v", char.Base.Key))
++	}
++	// AddEnergy and ConsumeEnergyPartial use different event families.
++	// Both are real energy decreases, but zero energy cannot decrease further.
++	// KQM TCL: Cloudforged stacks refresh, including ordinary Burst spending.
++	c.Events.Subscribe(event.OnEnergyChange, func(args ...any) {
++		if args[0].(*character.CharWrapper).Index() == char.Index() &&
++			args[1].(float64) > 0 && args[2].(float64) < 0 {
++			trigger()
++		}
++	}, fmt.Sprintf("cloudforged-energy-change-%v", char.Base.Key))
++	c.Events.Subscribe(event.OnEnergyBurst, func(args ...any) {
++		if args[0].(*character.CharWrapper).Index() == char.Index() &&
++			args[1].(float64) > 0 && args[2].(float64) > 0 {
++			trigger()
++		}
++	}, fmt.Sprintf("cloudforged-energy-burst-%v", char.Base.Key))
+ 
+ 	return &w, nil
+ }
+diff --git a/internal/weapons/bow/flowerwreathedfeathers/flowerwreathedfeathers.go b/internal/weapons/bow/flowerwreathedfeathers/flowerwreathedfeathers.go
+--- a/internal/weapons/bow/flowerwreathedfeathers/flowerwreathedfeathers.go
++++ b/internal/weapons/bow/flowerwreathedfeathers/flowerwreathedfeathers.go
+@@ -16,7 +16,6 @@
+ 
+ const (
+ 	buffStatus = "flowerwreathedfeathers"
+-	icdStatus  = "flowerwreathedfeathers-icd"
+ )
+ 
+ type Weapon struct {
+@@ -26,6 +25,8 @@
+ 	char     *character.CharWrapper
+ 	stacks   int
+ 	leaveSrc int
++	aimSrc   int
++	aiming   bool
+ }
+ 
+ func (w *Weapon) SetIndex(idx int) { w.Index = idx }
+@@ -56,23 +57,8 @@
+ 		},
+ 	})
+ 
+-	c.Events.Subscribe(event.OnAimShoot, func(args ...any) {
+-		if c.Player.Active() != char.Index() {
+-			return
+-		}
+-		if char.StatusIsActive(icdStatus) {
+-			return
+-		}
+-		char.AddStatus(icdStatus, 0.5*60, true)
+-
+-		w.leaveSrc = -1
+-		if w.stacks < 6 {
+-			w.stacks++
+-		}
+-		c.Log.NewEvent("flower-wreathed feathers proc'd", glog.LogWeaponEvent, char.Index()).
+-			Write("stacks", w.stacks)
+-	}, fmt.Sprintf("flower-wreathed-aim-%v", char.Base.Key.String()))
+-
++	// The passive is time in aiming mode, not the number of Aim actions.
++	// Consecutive shots that stay in AimState share one half-second timer.
+ 	c.Events.Subscribe(event.OnStateChange, func(args ...any) {
+ 		prev := args[0].(action.AnimationState)
+ 		next := args[1].(action.AnimationState)
+@@ -80,30 +66,53 @@
+ 		if c.Player.Active() != char.Index() {
+ 			return
+ 		}
+-		if prev != action.AimState || next == action.AimState {
++		if next == action.AimState {
++			if !w.aiming {
++				w.aiming = true
++				w.aimSrc++
++				w.leaveSrc = -1
++				c.Tasks.Add(w.aimTick(w.aimSrc), 30)
++			}
+ 			return
+ 		}
+-		if w.leaveSrc != -1 {
+-			return
++		if prev == action.AimState {
++			w.stopAiming()
+ 		}
+-		w.leaveSrc = c.F
+-		char.QueueCharTask(w.clearBuff(w.leaveSrc), 10*60)
+ 	}, fmt.Sprintf("flower-wreathed-state-%v", char.Base.Key.String()))
+ 
+ 	c.Events.Subscribe(event.OnCharacterSwap, func(args ...any) {
+-		prev := args[0].(int)
+-
+-		if prev != char.Index() {
+-			return
++		if args[0].(int) == char.Index() {
++			w.stopAiming()
+ 		}
+-		if w.leaveSrc != -1 {
+-			return
+-		}
+-		w.leaveSrc = c.F
+-		char.QueueCharTask(w.clearBuff(w.leaveSrc), 10*60)
+ 	}, fmt.Sprintf("flower-wreathed-swap-%v", char.Base.Key.String()))
+ 
+ 	return w, nil
++}
++
++func (w *Weapon) aimTick(src int) func() {
++	return func() {
++		if !w.aiming || w.aimSrc != src || w.c.Player.Active() != w.char.Index() || w.c.Player.CurrentState() != action.AimState {
++			return
++		}
++		if w.stacks < 6 {
++			w.stacks++
++			w.c.Log.NewEvent("flower-wreathed feathers proc'd", glog.LogWeaponEvent, w.char.Index()).
++				Write("stacks", w.stacks)
++		}
++		if w.stacks < 6 {
++			w.c.Tasks.Add(w.aimTick(src), 30)
++		}
++	}
++}
++
++func (w *Weapon) stopAiming() {
++	if !w.aiming {
++		return
++	}
++	w.aiming = false
++	w.aimSrc++
++	w.leaveSrc = w.c.F
++	w.c.Tasks.Add(w.clearBuff(w.leaveSrc), 10*60)
+ }
+ 
+ func (w *Weapon) clearBuff(src int) func() {
+diff --git a/internal/weapons/bow/heartstrings/heartstrings.go b/internal/weapons/bow/heartstrings/heartstrings.go
+--- a/internal/weapons/bow/heartstrings/heartstrings.go
++++ b/internal/weapons/bow/heartstrings/heartstrings.go
+@@ -80,7 +80,9 @@
+ 		index := args[0].(int)
+ 		amount := args[1].(float64)
+ 
+-		if char.Index() != index || amount > 0 {
++		// Debt events report previous minus current; zero can be emitted by healing.
++		// Only a strictly negative delta means Bond of Life actually increased.
++		if char.Index() != index || amount >= 0 {
+ 			return
+ 		}
+ 
+diff --git a/internal/weapons/catalyst/balladoftheboundlessblue/balladoftheboundlessblue.go b/internal/weapons/catalyst/balladoftheboundlessblue/balladoftheboundlessblue.go
+--- a/internal/weapons/catalyst/balladoftheboundlessblue/balladoftheboundlessblue.go
++++ b/internal/weapons/catalyst/balladoftheboundlessblue/balladoftheboundlessblue.go
+@@ -18,7 +18,7 @@
+ 
+ // Within 6s after Normal or Charged Attacks hit an opponent,
+ // Normal Attack DMG will be increased by 8/10/12/14/16%
+-// and Charged Attack DMG will be increased by 6/7.5/8/10.5/12%. Max 3 stacks.
++// and Charged Attack DMG will be increased by 6/7.5/9/10.5/12%. Max 3 stacks.
+ // This effect can be triggered once every 0.3s.
+ 
+ func (w *Weapon) SetIndex(idx int) { w.Index = idx }
+@@ -40,6 +40,11 @@
+ 			return
+ 		}
+ 		if c.Player.Active() != char.Index() {
++			return
++		}
++		// Only normal/charged hits may grant stacks or consume the 0.3s cooldown.
++		// HoYoWiki entry 4338 (weapon passive, Azure Skies).
++		if atk.Info.AttackTag != attacks.AttackTagNormal && atk.Info.AttackTag != attacks.AttackTagExtra {
+ 			return
+ 		}
+ 		if char.StatusIsActive(buffIcd) {
+diff --git a/internal/weapons/catalyst/flowingpurity/flowingpurity.go b/internal/weapons/catalyst/flowingpurity/flowingpurity.go
+--- a/internal/weapons/catalyst/flowingpurity/flowingpurity.go
++++ b/internal/weapons/catalyst/flowingpurity/flowingpurity.go
+@@ -65,8 +65,10 @@
+ 		}
+ 		char.AddStatus(bondKey, -1, true)
+ 
++		previousDebt := char.CurrentHPDebt()
+ 		char.ModifyHPDebtByRatio(hp)
+-		debt += char.CurrentHPDebt()
++		// Count only newly granted debt; remaining debt from earlier casts is already counted.
++		debt += max(0, char.CurrentHPDebt()-previousDebt)
+ 		bondDMGP := (debt / 1000) * bondPercentage // use hp debt since you only get the buff after clearing bond anyway
+ 		if bondDMGP > bondDMGPCap {
+ 			bondDMGP = bondDMGPCap
+@@ -89,11 +91,14 @@
+ 		}
+ 		char.DeleteStatus(bondKey)
+ 
++		// The bonus from this cleared bond lasts independently for 15s.
++		// A new uncleared bond must not mutate the previous active bonus.
++		clearedBond := append([]float64(nil), bond...)
+ 		char.AddStatMod(character.StatMod{
+ 			Base:         modifier.NewBaseWithHitlag("flowingpurity-bond-eledmg-boost", duration),
+ 			AffectedStat: attributes.NoStat,
+ 			Amount: func() []float64 {
+-				return bond
++				return clearedBond
+ 			},
+ 		})
+ 	}, fmt.Sprintf("flowingpurity-bondeledmg%v", char.Base.Key.String()))
+diff --git a/internal/weapons/catalyst/hakushin/hakushin.go b/internal/weapons/catalyst/hakushin/hakushin.go
+--- a/internal/weapons/catalyst/hakushin/hakushin.go
++++ b/internal/weapons/catalyst/hakushin/hakushin.go
+@@ -59,6 +59,11 @@
+ 					continue
+ 				}
+ 
++				// KQM TCL: Hakushin's elemental bonus neither stacks nor refreshes
++				// before its six-second duration expires on the recipient.
++				if other.StatusIsActive(fmt.Sprintf(buffKey, charEle)) {
++					continue
++				}
+ 				// set icd after loop
+ 				if char.StatusIsActive(fmt.Sprintf(icdKey, charEle)) {
+ 					continue
+diff --git a/internal/weapons/catalyst/perception/perception.go b/internal/weapons/catalyst/perception/perception.go
+--- a/internal/weapons/catalyst/perception/perception.go
++++ b/internal/weapons/catalyst/perception/perception.go
+@@ -60,7 +60,7 @@
+ 
+ 	const icdKey = "perception-icd"
+ 	cd := (13 - r) * 60
+-	dmg := 2.1 * float64(r) * 0.3
++	dmg := 2.1 + float64(r)*0.3
+ 
+ 	w.ai = info.AttackInfo{
+ 		ActorIndex: char.Index(),
+@@ -85,6 +85,10 @@
+ 		if char.StatusIsActive(icdKey) {
+ 			return
+ 		}
++		// A failed 50% trigger roll must not consume the cooldown.
++		if c.Rand.Float64() >= 0.5 {
++			return
++		}
+ 		char.AddStatus(icdKey, cd, true)
+ 		w.snap = char.Snapshot(&w.ai)
+ 
+diff --git a/internal/weapons/catalyst/prototype/prototype.go b/internal/weapons/catalyst/prototype/prototype.go
+--- a/internal/weapons/catalyst/prototype/prototype.go
++++ b/internal/weapons/catalyst/prototype/prototype.go
+@@ -22,6 +22,8 @@
+ 	r := p.Refine
+ 
+ 	e := 3.5 + float64(r)*0.5
++	const healOwnerKey = "prototype-amber-latest-heal-owner"
++	healGeneration := 0
+ 
+ 	c.Events.Subscribe(event.OnBurst, func(args ...any) {
+ 		if c.Player.Active() != char.Index() {
+@@ -34,11 +36,23 @@
+ 				char.AddEnergy("prototype-amber", e)
+ 			}, i)
+ 		}
++		// Only the most recent Prototype Amber burst regenerates party HP.
++		// The energy refunds above remain independent for each wielder.
++		// KQM TCL weapon evidence: Multiple Prototype Amber Heals Don't Stack.
++		for _, x := range c.Player.Chars() {
++			x.DeleteStatus(healOwnerKey)
++		}
++		char.AddStatus(healOwnerKey, -1, false)
++		healGeneration++
++		generation := healGeneration
+ 		// task for party heal
+ 		for _, x := range c.Player.Chars() {
+ 			this := x
+ 			for i := 120; i <= 360; i += 120 {
+ 				this.QueueCharTask(func() {
++					if generation != healGeneration || !char.StatusIsActive(healOwnerKey) {
++						return
++					}
+ 					c.Player.Heal(info.HealInfo{
+ 						Caller:  char.Index(),
+ 						Target:  this.Index(),
+diff --git a/internal/weapons/claymore/bell/bell.go b/internal/weapons/claymore/bell/bell.go
+--- a/internal/weapons/claymore/bell/bell.go
++++ b/internal/weapons/claymore/bell/bell.go
+@@ -33,7 +33,7 @@
+ 
+ 	c.Events.Subscribe(event.OnPlayerHPDrain, func(args ...any) {
+ 		di := args[0].(*info.DrainInfo)
+-		if !di.External {
++		if !di.External || di.ActorIndex != char.Index() {
+ 			return
+ 		}
+ 		if di.Amount <= 0 {
+diff --git a/internal/weapons/claymore/forestregalia/forestregalia.go b/internal/weapons/claymore/forestregalia/forestregalia.go
+--- a/internal/weapons/claymore/forestregalia/forestregalia.go
++++ b/internal/weapons/claymore/forestregalia/forestregalia.go
+@@ -61,7 +61,7 @@
+ 		}
+ 		char.AddStatus(icdKey, 1200, true)
+ 		c.Log.NewEvent("forestregalia proc'd", glog.LogWeaponEvent, char.Index())
+-		if pickupDelay <= 0 {
++		if pickupDelay <= 0 || pickupDelay > 10*60 {
+ 			c.Log.NewEvent("forestregalia leaf ignored", glog.LogWeaponEvent, char.Index())
+ 			return
+ 		}
+diff --git a/internal/weapons/claymore/nagamasa/nagamasa.go b/internal/weapons/claymore/nagamasa/nagamasa.go
+--- a/internal/weapons/claymore/nagamasa/nagamasa.go
++++ b/internal/weapons/claymore/nagamasa/nagamasa.go
+@@ -55,7 +55,11 @@
+ 			return
+ 		}
+ 		char.AddStatus(icdKey, 600, true)
+-		char.AddEnergy("nagamasa", -3)
++		// KQM TCL empirical timing: 22–24 frames after Skill damage.
++		// Reserve the ICD now, then apply the midpoint delay without hitlag.
++		c.Tasks.Add(func() {
++			char.AddEnergy("nagamasa", -3)
++		}, 23)
+ 		for i := 120; i <= 360; i += 120 {
+ 			// use char queue for hitlag
+ 			char.QueueCharTask(func() {
+diff --git a/internal/weapons/claymore/talkingstick/talkingstick.go b/internal/weapons/claymore/talkingstick/talkingstick.go
+--- a/internal/weapons/claymore/talkingstick/talkingstick.go
++++ b/internal/weapons/claymore/talkingstick/talkingstick.go
+@@ -1,17 +1,62 @@
+ package talkingstick
+ 
+ import (
+-	"github.com/genshinsim/gcsim/internal/weapons/common"
++	"fmt"
++
+ 	"github.com/genshinsim/gcsim/pkg/core"
++	"github.com/genshinsim/gcsim/pkg/core/attributes"
++	"github.com/genshinsim/gcsim/pkg/core/event"
+ 	"github.com/genshinsim/gcsim/pkg/core/info"
+ 	"github.com/genshinsim/gcsim/pkg/core/player/character"
++	"github.com/genshinsim/gcsim/pkg/modifier"
+ )
+ 
+-// ATK will be increased by 16% for 15s after being affected by Pyro. This effect can be triggered once every 12s.
+-// All Elemental DMG Bonus will be increased by 12% for 15s after being affected by Hydro, Cryo, Electro, or Dendro.
+-// This effect can be triggered once every 12s.
+-// TODO: https://github.com/genshinsim/gcsim/issues/850
++type Weapon struct{ Index int }
++
++func (w *Weapon) SetIndex(idx int) { w.Index = idx }
++func (w *Weapon) Init() error      { return nil }
++
++// The two effects use independent 12s cooldowns and last 15s. Only an
++// actual elemental aura on the active wearer qualifies; ordinary enemy aura
++// events and weapon infusion are not self application.
+ func NewWeapon(c *core.Core, char *character.CharWrapper, p info.WeaponProfile) (info.Weapon, error) {
+-	w := common.NewNoEffect()
+-	return w.NewWeapon(c, char, p)
++	w := &Weapon{}
++	r := float64(p.Refine)
++	atk := make([]float64, attributes.EndStatType)
++	atk[attributes.ATKP] = 0.12 + 0.04*r
++	ele := make([]float64, attributes.EndStatType)
++	for _, s := range []attributes.Stat{attributes.PyroP, attributes.HydroP, attributes.CryoP, attributes.ElectroP, attributes.DendroP, attributes.AnemoP, attributes.GeoP} {
++		ele[s] = 0.09 + 0.03*r
++	}
++	c.Events.Subscribe(event.OnAuraDurabilityAdded, func(args ...any) {
++		target, ok := args[0].(info.Target)
++		if !ok || target.Type() != info.TargettablePlayer || c.Player.Active() != char.Index() {
++			return
++		}
++		aura, ok := args[1].(info.ReactionModKey)
++		if !ok {
++			return
++		}
++		var key string
++		var m []float64
++		var affected attributes.Stat
++		switch aura {
++		case info.ReactionModKeyPyro:
++			key, m, affected = "talking-stick-atk", atk, attributes.ATKP
++		case info.ReactionModKeyHydro, info.ReactionModKeyCryo, info.ReactionModKeyElectro, info.ReactionModKeyDendro:
++			key, m, affected = "talking-stick-ele", ele, attributes.NoStat
++		default:
++			return
++		}
++		if char.StatusIsActive(key + "-icd") {
++			return
++		}
++		char.AddStatus(key+"-icd", 12*60, true)
++		char.AddStatMod(character.StatMod{
++			Base:         modifier.NewBaseWithHitlag(key, 15*60),
++			AffectedStat: affected,
++			Amount:       func() []float64 { return m },
++		})
++	}, fmt.Sprintf("talking-stick-%v", char.Base.Key.String()))
++	return w, nil
+ }
+diff --git a/internal/weapons/claymore/torrentsofspring/torrentsofspring.go b/internal/weapons/claymore/torrentsofspring/torrentsofspring.go
+--- a/internal/weapons/claymore/torrentsofspring/torrentsofspring.go
++++ b/internal/weapons/claymore/torrentsofspring/torrentsofspring.go
+@@ -49,24 +49,28 @@
+ 			return mATK
+ 		},
+ 	})
+-	for _, x := range c.Player.Chars() {
+-		this := x
+-		this.AddReactBonusMod(character.ReactBonusMod{
+-			Base: modifier.NewBase("torrents-ssc-"+key, -1),
+-			Amount: func(ai info.AttackInfo) float64 {
+-				if ai.AttackTag != attacks.AttackTagDirectStellarConduct || c.Player.Active() != this.Index() {
+-					return 0
+-				}
+-				if !char.StatusIsActive(measureKey) {
+-					return 0
+-				}
+-				if char.StatusIsActive(enhancedKey) {
+-					return 2 * ssc
+-				}
+-				return ssc
+-			},
+-		})
+-	}
++	// NewWeapon runs while the roster is still being constructed; register the
++	// recipient buff only after every party member is present.
++	c.Events.Subscribe(event.OnInitialize, func(...any) {
++		for _, x := range c.Player.Chars() {
++			this := x
++			this.AddReactBonusMod(character.ReactBonusMod{
++				Base: modifier.NewBase("torrents-ssc-"+key, -1),
++				Amount: func(ai info.AttackInfo) float64 {
++					if ai.AttackTag != attacks.AttackTagDirectStellarConduct || c.Player.Active() != this.Index() {
++						return 0
++					}
++					if !char.StatusIsActive(measureKey) {
++						return 0
++					}
++					if char.StatusIsActive(enhancedKey) {
++						return 2 * ssc
++					}
++					return ssc
++				},
++			})
++		}
++	}, "torrents-team-"+key)
+ 
+ 	enhance := func() {
+ 		if char.StatusIsActive(measureKey) {
+diff --git a/internal/weapons/common/sacrificial.go b/internal/weapons/common/sacrificial.go
+--- a/internal/weapons/common/sacrificial.go
++++ b/internal/weapons/common/sacrificial.go
+@@ -51,14 +51,16 @@
+ 		if char.StatusIsActive(icdKey) {
+ 			return
+ 		}
+-		if char.Cooldown(action.ActionSkill) == 0 {
+-			return
+-		}
+ 		if dmg == 0 {
+ 			return
+ 		}
+ 		if c.Rand.Float64() < prob {
+-			char.ResetActionCooldown(action.ActionSkill)
++			// A skill hit may consume the weapon proc even while its Skill
++			// has no running cooldown (KQM TCL weapon evidence, v3.3).
++			// Only reset an existing cooldown, but consume the proc either way.
++			if char.Cooldown(action.ActionSkill) > 0 {
++				char.ResetActionCooldown(action.ActionSkill)
++			}
+ 			char.AddStatus(icdKey, cd, true)
+ 			c.Log.NewEvent("sacrificial proc'd", glog.LogWeaponEvent, char.Index())
+ 		}
+diff --git a/internal/weapons/spear/frostbreath/frostbreath.go b/internal/weapons/spear/frostbreath/frostbreath.go
+--- a/internal/weapons/spear/frostbreath/frostbreath.go
++++ b/internal/weapons/spear/frostbreath/frostbreath.go
+@@ -59,6 +59,10 @@
+ 		})
+ 
+ 		for _, char := range w.core.Player.Chars() {
++			// The passive restores Energy to the other party members only.
++			if char.Index() == w.char.Index() {
++				continue
++			}
+ 			refundEnergy(char)
+ 		}
+ 	}
+diff --git a/internal/weapons/spear/kitain/kitain.go b/internal/weapons/spear/kitain/kitain.go
+--- a/internal/weapons/spear/kitain/kitain.go
++++ b/internal/weapons/spear/kitain/kitain.go
+@@ -55,7 +55,11 @@
+ 			return
+ 		}
+ 		char.AddStatus(icdKey, 600, true)
+-		char.AddEnergy("kitain", -3)
++		// KQM TCL empirical timing: 22–24 frames after Skill damage.
++		// Reserve the ICD now, then apply the midpoint delay without hitlag.
++		c.Tasks.Add(func() {
++			char.AddEnergy("kitain", -3)
++		}, 23)
+ 		for i := 120; i <= 360; i += 120 {
+ 			// assuming the ticks gets affected by hitlag
+ 			char.QueueCharTask(func() {
+diff --git a/internal/weapons/spear/moonpiercer/moonpiercer.go b/internal/weapons/spear/moonpiercer/moonpiercer.go
+--- a/internal/weapons/spear/moonpiercer/moonpiercer.go
++++ b/internal/weapons/spear/moonpiercer/moonpiercer.go
+@@ -61,7 +61,8 @@
+ 		}
+ 		char.AddStatus(icdKey, 1200, true)
+ 		c.Log.NewEvent("moonpiercer proc'd", glog.LogWeaponEvent, char.Index())
+-		if pickupDelay <= 0 {
++		// The leaf is only available for 10 seconds; late scripted pickup must not grant it.
++		if pickupDelay <= 0 || pickupDelay > 10*60 {
+ 			c.Log.NewEvent("moonpiercer leaf ignored", glog.LogWeaponEvent, char.Index())
+ 			return
+ 		}
+diff --git a/internal/weapons/spear/prototype/prototype.go b/internal/weapons/spear/prototype/prototype.go
+--- a/internal/weapons/spear/prototype/prototype.go
++++ b/internal/weapons/spear/prototype/prototype.go
+@@ -29,7 +29,7 @@
+ 
+ 	// no icd on this one
+ 	w.buff = make([]float64, attributes.EndStatType)
+-	atkbonus := 0.06 + 0.02*float64(r)
++	dmgBonus := 0.06 + 0.02*float64(r)
+ 	// add on crit effect
+ 	c.Events.Subscribe(event.OnSkill, func(args ...any) {
+ 		if c.Player.Active() != char.Index() {
+@@ -40,7 +40,7 @@
+ 		}
+ 		if w.stacks < 2 {
+ 			w.stacks++
+-			w.buff[attributes.ATKP] = atkbonus * float64(w.stacks)
++			w.buff[attributes.DmgP] = dmgBonus * float64(w.stacks)
+ 		}
+ 		char.AddAttackMod(character.AttackMod{
+ 			Base: modifier.NewBaseWithHitlag(buffKey, 720),
+diff --git a/internal/weapons/spear/sacrificersstaff/sacrificersstaff.go b/internal/weapons/spear/sacrificersstaff/sacrificersstaff.go
+--- a/internal/weapons/spear/sacrificersstaff/sacrificersstaff.go
++++ b/internal/weapons/spear/sacrificersstaff/sacrificersstaff.go
+@@ -50,7 +50,7 @@
+ 		w.buff[attributes.ER] = erBuff * float64(w.stacks)
+ 
+ 		char.AddStatMod(character.StatMod{
+-			Base: modifier.NewBaseWithHitlag(buffKey, 300),
++			Base: modifier.NewBaseWithHitlag(buffKey, 6*60),
+ 			Amount: func() []float64 {
+ 				return w.buff
+ 			},
+diff --git a/internal/weapons/sword/amenoma/amenoma.go b/internal/weapons/sword/amenoma/amenoma.go
+--- a/internal/weapons/sword/amenoma/amenoma.go
++++ b/internal/weapons/sword/amenoma/amenoma.go
+@@ -41,7 +41,13 @@
+ 				index = i
+ 			}
+ 		}
+-		char.AddStatus(seeds[index], 30*60, true)
++		// A successful new seed refreshes existing seed lifetimes as well.
++		// KQM TCL weapon evidence: Amenoma Kageuchi / Seed duration.
++		for i, seed := range seeds {
++			if i == index || char.StatusIsActive(seed) {
++				char.AddStatus(seed, 30*60, true)
++			}
++		}
+ 
+ 		c.Log.NewEvent("amenoma proc'd", glog.LogWeaponEvent, char.Index()).
+ 			Write("index", index)
+diff --git a/internal/weapons/sword/sapwoodblade/sapwoodblade.go b/internal/weapons/sword/sapwoodblade/sapwoodblade.go
+--- a/internal/weapons/sword/sapwoodblade/sapwoodblade.go
++++ b/internal/weapons/sword/sapwoodblade/sapwoodblade.go
+@@ -61,7 +61,7 @@
+ 		}
+ 		char.AddStatus(icdKey, 1200, true)
+ 		c.Log.NewEvent("sapwood proc'd", glog.LogWeaponEvent, char.Index())
+-		if pickupDelay <= 0 {
++		if pickupDelay <= 0 || pickupDelay > 10*60 {
+ 			c.Log.NewEvent("sapwood leaf ignored", glog.LogWeaponEvent, char.Index())
+ 			return
+ 		}
+diff --git a/internal/weapons/sword/sturdybone/sturdybone.go b/internal/weapons/sword/sturdybone/sturdybone.go
+--- a/internal/weapons/sword/sturdybone/sturdybone.go
++++ b/internal/weapons/sword/sturdybone/sturdybone.go
+@@ -6,7 +6,6 @@
+ 	"github.com/genshinsim/gcsim/pkg/core"
+ 	"github.com/genshinsim/gcsim/pkg/core/action"
+ 	"github.com/genshinsim/gcsim/pkg/core/attacks"
+-	"github.com/genshinsim/gcsim/pkg/core/attributes"
+ 	"github.com/genshinsim/gcsim/pkg/core/event"
+ 	"github.com/genshinsim/gcsim/pkg/core/glog"
+ 	"github.com/genshinsim/gcsim/pkg/core/info"
+@@ -31,11 +30,14 @@
+ 	w := &Weapon{}
+ 	r := p.Refine
+ 
+-	c.Player.AddStamPercentMod(buffKey, -1, func(a action.Action) (float64, bool) {
+-		return -0.15, false
++	c.Player.AddStamPercentMod(buffKey+"-"+char.Base.Key.String(), -1, func(a action.Action) (float64, bool) {
++		if c.Player.Active() == char.Index() && a == action.ActionDash {
++			return -0.15, false
++		}
++		return 0, false
+ 	})
+ 
+-	naDmg := 0.12 + 0.4*float64(r)
++	naDmg := 0.12 + 0.04*float64(r)
+ 	c.Events.Subscribe(event.OnDash, func(args ...any) {
+ 		if c.Player.Active() != char.Index() {
+ 			return
+@@ -62,7 +64,7 @@
+ 			return
+ 		}
+ 
+-		dmgAdded := char.Stat(attributes.ATK) * naDmg
++		dmgAdded := char.TotalAtk() * naDmg
+ 		atk.Info.FlatDmg += dmgAdded
+ 
+ 		char.SetTag(buffKey, char.Tag(buffKey)-1)
+diff --git a/internal/weapons/sword/urakumisugiri/urakumisugiri.go b/internal/weapons/sword/urakumisugiri/urakumisugiri.go
+--- a/internal/weapons/sword/urakumisugiri/urakumisugiri.go
++++ b/internal/weapons/sword/urakumisugiri/urakumisugiri.go
+@@ -78,7 +78,7 @@
+ 
+ 	c.Events.Subscribe(event.OnEnemyDamage, func(args ...any) {
+ 		atk := args[1].(*info.AttackEvent)
+-		if atk.Info.Element != attributes.Geo {
++		if atk.Info.Element != attributes.Geo || atk.Info.ActorIndex != c.Player.Active() {
+ 			return
+ 		}
+ 		char.AddStatus(buffKey, 900, true)
+diff --git a/pkg/core/combat/reaction.go b/pkg/core/combat/reaction.go
+--- a/pkg/core/combat/reaction.go
++++ b/pkg/core/combat/reaction.go
+@@ -27,7 +27,7 @@
+ 	case attacks.AttackTagReactionLunarCrystallize:
+ 		reactionMultiplier = 1.6
+ 	}
+-	return (reactionMultiplier*(1+((6*em)/(2000+em))+reactBonus)*CalcReactionBaseDmg(lvl)*(1+atk.BaseDmgBonus) + atk.FlatDmg) * (1 + atk.Elevation)
++	return (reactionMultiplier*(1+atk.SpecialReactionMultiplierBonus)*(1+((6*em)/(2000+em))+reactBonus)*CalcReactionBaseDmg(lvl)*(1+atk.BaseDmgBonus) + atk.FlatDmg) * (1 + atk.Elevation)
+ }
+ 
+ func CalcReactionDmg(lvl int, src reactionBonusSrc, atk info.AttackInfo, em float64) (float64, info.Snapshot) {
+diff --git a/pkg/core/info/actionlist.go b/pkg/core/info/actionlist.go
+--- a/pkg/core/info/actionlist.go
++++ b/pkg/core/info/actionlist.go
+@@ -42,6 +42,7 @@
+ 
+ type SimulatorSettings struct {
+ 	Duration          float64 `json:"-"`
++	OptimizerFrameCap int     `json:"-"` // optional native CLI safety bound; never a profile input
+ 	DamageMode        bool    `json:"damage_mode"`
+ 	EnableHitlag      bool    `json:"enable_hitlag"`
+ 	DefHalt           bool    `json:"def_halt"` // for hitlag
+diff --git a/pkg/core/info/combat.go b/pkg/core/info/combat.go
+--- a/pkg/core/info/combat.go
++++ b/pkg/core/info/combat.go
+@@ -52,28 +52,29 @@
+ type AttackCBFunc func(AttackCB)
+ 
+ type AttackInfo struct {
+-	ActorIndex       int       // character this attack belongs to
+-	DamageSrc        TargetKey // source of this attack; should be a unique key identifying the target
+-	Abil             string    // name of ability triggering the damage
+-	AttackTag        attacks.AttackTag
+-	AdditionalTags   []attacks.AttackTag
+-	PoiseDMG         float64 // only needed on blunt attacks for frozen consumption before shatter for now
+-	ICDTag           attacks.ICDTag
+-	ICDGroup         attacks.ICDGroup
+-	Element          attributes.Element // element of ability
+-	Durability       Durability         // durability of aura, 0 if nothing applied
+-	NoImpulse        bool
+-	HitWeakPoint     bool
+-	BaseDmgBonus     float64
+-	Elevation        float64
+-	Mult             float64 // ability multiplier. could set to 0 from initial Mona dmg
+-	StrikeType       attacks.StrikeType
+-	UseDef           bool    // we use this instead of flatdmg to make sure stat snapshotting works properly
+-	UseHP            bool    // we use this instead of flatdmg to make sure stat snapshotting works properly
+-	UseEM            bool    // we use this instead of flatdmg to differentiate between EM MVs and flat damage on direct lunar reactions
+-	FlatDmg          float64 // flat dmg;
+-	IgnoreDefPercent float64 // by default this value is 0; if = 1 then the attack will ignore defense; raiden c2 should be set to 0.6 (i.e. ignore 60%)
+-	IgnoreInfusion   bool
++	ActorIndex                     int       // character this attack belongs to
++	DamageSrc                      TargetKey // source of this attack; should be a unique key identifying the target
++	Abil                           string    // name of ability triggering the damage
++	AttackTag                      attacks.AttackTag
++	AdditionalTags                 []attacks.AttackTag
++	PoiseDMG                       float64 // only needed on blunt attacks for frozen consumption before shatter for now
++	ICDTag                         attacks.ICDTag
++	ICDGroup                       attacks.ICDGroup
++	Element                        attributes.Element // element of ability
++	Durability                     Durability         // durability of aura, 0 if nothing applied
++	NoImpulse                      bool
++	HitWeakPoint                   bool
++	BaseDmgBonus                   float64
++	SpecialReactionMultiplierBonus float64 // independent increase to a special reaction base multiplier
++	Elevation                      float64
++	Mult                           float64 // ability multiplier. could set to 0 from initial Mona dmg
++	StrikeType                     attacks.StrikeType
++	UseDef                         bool    // we use this instead of flatdmg to make sure stat snapshotting works properly
++	UseHP                          bool    // we use this instead of flatdmg to make sure stat snapshotting works properly
++	UseEM                          bool    // we use this instead of flatdmg to differentiate between EM MVs and flat damage on direct lunar reactions
++	FlatDmg                        float64 // flat dmg;
++	IgnoreDefPercent               float64 // by default this value is 0; if = 1 then the attack will ignore defense; raiden c2 should be set to 0.6 (i.e. ignore 60%)
++	IgnoreInfusion                 bool
+ 	// amp info
+ 	Amped   bool         // new flag used by new reaction system
+ 	AmpMult float64      // amplier
+diff --git a/pkg/enemy/damage.go b/pkg/enemy/damage.go
+--- a/pkg/enemy/damage.go
++++ b/pkg/enemy/damage.go
+@@ -212,10 +212,14 @@
+ 		mult = 1.6
+ 	case attacks.AttackTagDirectStellarConduct:
+ 		char := e.Core.Player.Chars()[atk.Info.ActorIndex]
+-		stacks := char.Tags[reactable.PolestarFieldStacksKey]
+-		mult = reactable.StellarconductMult[stacks]
+-	}
+-	damage *= mult
++		// The stack tag is retained after a field grant expires; it is only
++		// effective while that Polestar buff status is still active.
++		if char.StatusIsActive(reactable.PolestarFieldKey) {
++			stacks := char.Tags[reactable.PolestarFieldStacksKey]
++			mult = reactable.StellarconductMult[stacks]
++		}
++	}
++	damage *= mult * (1 + atk.Info.SpecialReactionMultiplierBonus)
+ 
+ 	base := damage
+ 
+diff --git a/pkg/reactable/stellarconduct_gadget.go b/pkg/reactable/stellarconduct_gadget.go
+--- a/pkg/reactable/stellarconduct_gadget.go
++++ b/pkg/reactable/stellarconduct_gadget.go
+@@ -1,6 +1,7 @@
+ package reactable
+ 
+ import (
++	"github.com/genshinsim/gcsim/pkg/core"
+ 	"github.com/genshinsim/gcsim/pkg/core/attributes"
+ 	"github.com/genshinsim/gcsim/pkg/core/combat"
+ 	"github.com/genshinsim/gcsim/pkg/core/event"
+@@ -12,11 +13,12 @@
+ )
+ 
+ const (
+-	PolestarFieldStacksKey = PolestarFieldKey + "-stacks"
+-	sscFieldDur            = 6 * 60
+-	sscMaxStacks           = 12
+-	sscThinkInterval       = 4 * 60
+-	sscBuffDur             = sscThinkInterval + 1 // one frame higher so it isn't constantly expiring and then reapplying on the same frame
++	PolestarFieldStacksKey     = PolestarFieldKey + "-stacks"
++	PolestarFieldStackBonusKey = PolestarFieldKey + "-stack-bonus"
++	sscFieldDur                = 6 * 60
++	sscMaxStacks               = 12
++	sscThinkInterval           = 4 * 60
++	sscBuffDur                 = sscThinkInterval + 1 // one frame higher so it isn't constantly expiring and then reapplying on the same frame
+ )
+ 
+ var stellarConductBuff = []float64{
+@@ -43,18 +45,48 @@
+ 	creatorAttack   uint64
+ 	recordedAttacks map[uint64]struct{}
+ 	activeStacks    int
++	beaconDriven    bool
++	subKey          string
+ }
+ 
+ func (r *Reactable) newPolestarField(creatorAttack uint64) *PolestarField {
+-	p := &PolestarField{creatorAttack: creatorAttack, recordedAttacks: make(map[uint64]struct{}, sscMaxStacks)}
+-
+-	p.Gadget = gadget.New(r.core, r.core.Combat.Player().Pos(), 1, info.GadgetTypPolestarField)
++	return newPolestarField(r.core, creatorAttack, sscFieldDur, false)
++}
++
++// RefreshBeaconPolestarField creates/refreshes the field generated by a
++// carried Gradient Beacon. It is not a Stellar-Conduct reaction, so emits no
++// reaction event and cannot recursively generate beacons. The field follows
++// the active character and lasts for the beacon's documented duration.
++func RefreshBeaconPolestarField(c *core.Core, duration int) {
++	for _, g := range c.Combat.Gadgets() {
++		p, ok := g.(*PolestarField)
++		if !ok || !c.Combat.Player().IsWithinArea(p.fieldArea) {
++			continue
++		}
++		p.beaconDriven = true
++		p.Gadget.SetPos(c.Combat.Player().Pos())
++		p.Duration = max(p.Duration, duration)
++		p.OnExpiry = p.unsub
++		p.applyBuffs(p.activeStacks)
++		return
++	}
++	newPolestarField(c, 0, duration, true)
++}
++
++func newPolestarField(c *core.Core, creatorAttack uint64, duration int, beaconDriven bool) *PolestarField {
++	p := &PolestarField{creatorAttack: creatorAttack, recordedAttacks: make(map[uint64]struct{}, sscMaxStacks), beaconDriven: beaconDriven}
++
++	p.Gadget = gadget.New(c, c.Combat.Player().Pos(), 1, info.GadgetTypPolestarField)
++	p.subKey = "stellarconduct-hook-" + p.Pos().String()
+ 	p.ThinkInterval = sscThinkInterval
+-	p.Duration = sscFieldDur
++	p.Duration = duration
+ 	p.mCryo = make([]float64, attributes.EndStatType)
+ 	p.mElectro = make([]float64, attributes.EndStatType)
+ 	p.OnThinkInterval = p.refreshBuffs
+ 	p.OnKill = p.unsub
++	if beaconDriven {
++		p.OnExpiry = p.unsub
++	}
+ 	p.fieldArea = combat.NewCircleHitOnTarget(p, nil, 15) // R15 shape for the field
+ 	p.Core.Events.Subscribe(event.OnElementApplied, func(args ...any) {
+ 		target := args[0].(info.Target)
+@@ -90,18 +122,18 @@
+ 
+ 	p.refreshBuffs()
+ 
+-	r.core.Combat.AddGadget(p)
++	c.Combat.AddGadget(p)
+ 	return p
+ }
+ 
+ func (p *PolestarField) HandleAttack(atk *info.AttackEvent) float64 { return 0 }
+ 
+ func (p *PolestarField) resetDuration() {
+-	p.Duration = sscFieldDur
++	p.Duration = max(p.Duration, sscFieldDur)
+ }
+ 
+ func (p *PolestarField) subscriptionKey() string {
+-	return "stellarconduct-hook-" + p.Pos().String()
++	return p.subKey
+ }
+ 
+ func (p *PolestarField) unsub() {
+@@ -122,14 +154,21 @@
+ 
+ func (p *PolestarField) refreshBuffs() {
+ 	oldStacks := p.activeStacks
+-	newStacks := len(p.recordedAttacks)
++	newStacks := min(sscMaxStacks, len(p.recordedAttacks)+int(p.Core.Flags.Custom[PolestarFieldStackBonusKey]))
+ 	p.activeStacks = newStacks
+ 	clear(p.recordedAttacks)
+ 	p.Core.Log.NewEvent("Updating polestar field buff stacks", glog.LogElementEvent, -1).Write("old_stacks", oldStacks).Write("new_stacks", newStacks)
+-
++	p.applyBuffs(newStacks)
++}
++
++func (p *PolestarField) applyBuffs(newStacks int) {
++	buffDur := sscBuffDur
++	if p.beaconDriven {
++		buffDur = min(buffDur, p.Duration)
++	}
+ 	for _, e := range p.Core.Combat.EnemiesWithinArea(p.fieldArea, nil) {
+ 		e.AddResistMod(info.ResistMod{
+-			Base:  modifier.NewBaseWithHitlag(StellarConductShredKey, sscBuffDur),
++			Base:  modifier.NewBaseWithHitlag(StellarConductShredKey, buffDur),
+ 			Ele:   attributes.Physical,
+ 			Value: -0.40,
+ 		})
+@@ -140,7 +179,7 @@
+ 	}
+ 	for _, char := range p.Core.Player.Chars() {
+ 		char.AddStatMod(character.StatMod{
+-			Base:         modifier.NewBaseWithHitlag(PolestarFieldKey+"-cryo", sscBuffDur),
++			Base:         modifier.NewBaseWithHitlag(PolestarFieldKey+"-cryo", buffDur),
+ 			AffectedStat: attributes.CryoP,
+ 			Amount: func() []float64 {
+ 				if !char.StatusIsActive(PolestarFieldKey) {
+@@ -154,7 +193,7 @@
+ 		})
+ 
+ 		char.AddStatMod(character.StatMod{
+-			Base:         modifier.NewBaseWithHitlag(PolestarFieldKey+"-electro", sscBuffDur),
++			Base:         modifier.NewBaseWithHitlag(PolestarFieldKey+"-electro", buffDur),
+ 			AffectedStat: attributes.ElectroP,
+ 			Amount: func() []float64 {
+ 				if !char.StatusIsActive(PolestarFieldKey) {
+@@ -167,11 +206,14 @@
+ 			},
+ 		})
+ 
+-		char.AddStatus(PolestarFieldKey, sscBuffDur, true)
++		char.AddStatus(PolestarFieldKey, buffDur, true)
+ 		char.SetTag(PolestarFieldStacksKey, newStacks)
+ 	}
+ }
+ 
+ func (p *PolestarField) Tick() {
++	if p.beaconDriven {
++		p.Gadget.SetPos(p.Core.Combat.Player().Pos())
++	}
+ 	p.Gadget.Tick()
+ }
+diff --git a/pkg/reactable/stellarswirl.go b/pkg/reactable/stellarswirl.go
+--- a/pkg/reactable/stellarswirl.go
++++ b/pkg/reactable/stellarswirl.go
+@@ -15,13 +15,14 @@
+ var sswContributorMult = []float64{0.6, 0.3, 0.05, 0.05}
+ 
+ const (
+-	StellarSwirlKey          = "stellar-swirl"
+-	sswStackKey              = StellarSwirlKey + "-stacks"
+-	sswMaxStacks             = 6
+-	sswContributionKey       = "stellar-swirl-contribution"
+-	sswOwnerKey              = "stellar-swirl-owner"
+-	RadianceSwirlKey         = "radiance-stellar-swirl"
+-	RadianceSwirlBonusDurKey = "radiance-stellar-swirl-bonus-dur"
++	StellarSwirlKey             = "stellar-swirl"
++	sswStackKey                 = StellarSwirlKey + "-stacks"
++	StellarSwirlMinimumLevelKey = StellarSwirlKey + "-minimum-level"
++	sswMaxStacks                = 6
++	sswContributionKey          = "stellar-swirl-contribution"
++	sswOwnerKey                 = "stellar-swirl-owner"
++	RadianceSwirlKey            = "radiance-stellar-swirl"
++	RadianceSwirlBonusDurKey    = "radiance-stellar-swirl-bonus-dur"
+ )
+ 
+ type sswContribution = struct {
+diff --git a/pkg/reactable/stellarswirl_gadget.go b/pkg/reactable/stellarswirl_gadget.go
+--- a/pkg/reactable/stellarswirl_gadget.go
++++ b/pkg/reactable/stellarswirl_gadget.go
+@@ -56,6 +56,11 @@
+ 	}
+ 
+ 	stacks := p.r.sswStacks()
++	// A created Vortex can be level 2 without extra actual reaction triggers.
++	// Preserve trigger count for the separate early-detonation threshold.
++	if p.r.core.Flags.Custom[StellarSwirlMinimumLevelKey] >= 2 {
++		stacks = max(3, stacks)
++	}
+ 	ap := combat.NewCircleHitOnTarget(p, nil, sswStackRadius[stacks])
+ 
+ 	for _, e := range p.r.core.Combat.Enemies() {
+@@ -68,6 +73,7 @@
+ 	}
+ 
+ 	p.r.core.Flags.Custom[sswStackKey] = 0
++	p.r.core.Flags.Custom[StellarSwirlMinimumLevelKey] = 0
+ 
+ 	p.r.core.Status.Add(player.StellarSwirlAirborneBuff, 5*60)
+ 
+diff --git a/pkg/simulation/run.go b/pkg/simulation/run.go
+--- a/pkg/simulation/run.go
++++ b/pkg/simulation/run.go
+@@ -411,6 +411,22 @@
+ 		s.handleHurt()
+ 	}
+ 	s.C.Events.Emit(event.OnTick)
++	// Target-HP mode ordinarily ignores the configured duration by design.
++	// The optimizer's explicit CLI cap must fail the complete run rather
++	// than fabricate an enemy death, skip a blocked action or publish partial DPS.
++	if cap := s.cfg.Settings.OptimizerFrameCap; cap > 0 && s.C.F >= cap {
++		if len(s.queue) > 0 {
++			q := s.queue[0]
++			char := s.C.Player.ActiveChar()
++			if q.Action == action.ActionBurst && q.Char == char.Base.Key {
++				if ok, why := char.ActionReady(q.Action, q.Param); !ok && why == action.InsufficientEnergy {
++					return false, fmt.Errorf("optimizer frame cap reached at frame %d: incomplete rotation, pending %v burst; insufficient_energy have=%.6f max=%.6f", cap, q.Char, char.Energy, char.EnergyMax)
++				}
++			}
++			return false, fmt.Errorf("optimizer frame cap reached at frame %d: incomplete rotation, pending %v %v", cap, q.Char, q.Action)
++		}
++		return false, fmt.Errorf("optimizer frame cap reached at frame %d: incomplete rotation", cap)
++	}
+ 	return s.stopCheck(), nil
+ }
+ 
+diff --git a/pkg/simulator/frame_cap_test.go b/pkg/simulator/frame_cap_test.go
+new file mode 100644
+--- /dev/null
++++ b/pkg/simulator/frame_cap_test.go
+@@ -0,0 +1,76 @@
++package simulator
++
++import (
++	"context"
++	"os"
++	"path/filepath"
++	"reflect"
++	"strings"
++	"testing"
++)
++
++const capTestHeader = `options mode=sl iteration=2 duration=90 workers=1 swap_delay=6;
++target lvl=100 resist=0.1 hp=999999999 radius=2 pos=0,1;
++kaeya char lvl=90/90 cons=0 talent=1,1,1;
++kaeya add weapon="dullblade" refine=1 lvl=1/20;
++active kaeya;
++`
++
++func TestOptimizerFrameCapRejectsIncompleteSampleAndEnsemble(t *testing.T) {
++	// Initial Q expends all energy. No skill or particles follow, so the
++	// subsequent hard Q cannot execute even after its cooldown.
++	cfg := capTestHeader + "kaeya burst; kaeya burst;\n"
++	_, err := GenerateSampleWithSeed(cfg, 123, Options{OptimizerFrameCap: 1500})
++	if err == nil || !strings.Contains(err.Error(), "optimizer frame cap reached at frame 1500") || !strings.Contains(err.Error(), "kaeya burst; insufficient_energy have=0.000000 max=60.000000") {
++		t.Fatalf("incomplete sample must fail closed with pending action, got %v", err)
++	}
++	path := filepath.Join(t.TempDir(), "config.txt")
++	if err := os.WriteFile(path, []byte(cfg), 0600); err != nil {
++		t.Fatal(err)
++	}
++	res, err := Run(context.Background(), Options{ConfigPath: path, PairedSeed: 123, OptimizerFrameCap: 1500})
++	if err == nil || !strings.Contains(err.Error(), "optimizer frame cap reached") {
++		t.Fatalf("incomplete ensemble must fail, got %v", err)
++	}
++	if res.GetStatistics() != nil {
++		t.Fatal("incomplete ensemble returned partial DPS statistics")
++	}
++}
++
++func TestOptimizerFrameCapPreservesCompletedSample(t *testing.T) {
++	cfg := capTestHeader + "kaeya attack; wait(120);\n"
++	before, err := GenerateSampleWithSeed(cfg, 123, Options{})
++	if err != nil {
++		t.Fatal(err)
++	}
++	after, err := GenerateSampleWithSeed(cfg, 123, Options{OptimizerFrameCap: 1500})
++	if err != nil {
++		t.Fatal(err)
++	}
++	if !reflect.DeepEqual(before, after) {
++		t.Fatal("an unused optimizer frame cap changed the completed sample")
++	}
++}
++
++func TestOptimizerFrameCapDoesNotMislabelNonEnergyAction(t *testing.T) {
++	cfg := capTestHeader + "kaeya skill; kaeya skill;\n"
++	_, err := GenerateSampleWithSeed(cfg, 123, Options{OptimizerFrameCap: 180})
++	if err == nil || !strings.Contains(err.Error(), "pending kaeya skill") || strings.Contains(err.Error(), "insufficient_energy") {
++		t.Fatalf("non-energy cap must not be labeled energy shortage, got %v", err)
++	}
++}
++
++func TestOptimizerFrameCapPreservesExplicitCadenceMarker(t *testing.T) {
++	cfg := capTestHeader + "kaeya burst; print(\"go-team-q-short:Kaeya\"); wait(6000);\n"
++	path := filepath.Join(t.TempDir(), "config.txt")
++	if err := os.WriteFile(path, []byte(cfg), 0600); err != nil {
++		t.Fatal(err)
++	}
++	res, err := Run(context.Background(), Options{ConfigPath: path, PairedSeed: 123, OptimizerFrameCap: 1500})
++	if err == nil || !strings.Contains(err.Error(), "incomplete rotation; cadence_marker=Kaeya") {
++		t.Fatalf("missing explicit guarded-Q marker: %v", err)
++	}
++	if res.GetStatistics() != nil {
++		t.Fatal("incomplete ensemble returned partial DPS statistics")
++	}
++}
+diff --git a/pkg/simulator/sample.go b/pkg/simulator/sample.go
+--- a/pkg/simulator/sample.go
++++ b/pkg/simulator/sample.go
+@@ -20,6 +20,7 @@
+ 		return &model.Sample{}, err
+ 	}
+ 
++	simcfg.Settings.OptimizerFrameCap = opts.OptimizerFrameCap
+ 	c, err := simulation.NewCore(int64(seed), true, simcfg)
+ 	if err != nil {
+ 		return &model.Sample{}, err
+diff --git a/pkg/simulator/simulator.go b/pkg/simulator/simulator.go
+--- a/pkg/simulator/simulator.go
++++ b/pkg/simulator/simulator.go
+@@ -36,6 +36,7 @@
+ 	ConfigPath           string             // path to the config file to read
+ 	OptimizerRoundProof  *roundproof.Report // optional per-trial proof sidecar sink
+ 	OptimizerProofRounds int
++	OptimizerFrameCap    int // optional fail-closed optimizer safety bound
+ }
+ 
+ var (
+@@ -101,6 +102,7 @@
+ 		return &model.SimulationResult{}, err
+ 	}
+ 
++	simcfg.Settings.OptimizerFrameCap = opts.OptimizerFrameCap
+ 	if opts.OptimizerRoundProof != nil {
+ 		if err := opts.OptimizerRoundProof.Begin(cfg, opts.OptimizerProofRounds, simcfg.Settings.Iterations, opts.PairedSeed); err != nil {
+ 			return &model.SimulationResult{}, err
+diff --git a/pkg/worker/worker.go b/pkg/worker/worker.go
+--- a/pkg/worker/worker.go
++++ b/pkg/worker/worker.go
+@@ -1,6 +1,9 @@
+ package worker
+ 
+ import (
++	"fmt"
++	"strings"
++
+ 	"github.com/genshinsim/gcsim/pkg/core/action"
+ 	"github.com/genshinsim/gcsim/pkg/core/event"
+ 	"github.com/genshinsim/gcsim/pkg/core/info"
+@@ -61,10 +64,33 @@
+ 			var proof *roundproof.Tracker
+ 			if job.OptimizerProofRounds != 0 {
+ 				proof = roundproof.NewTracker(job.OptimizerProofRounds)
+-				eval.SetOptimizerPrintObserver(proof.ObservePrint)
++
+ 				c.Events.Subscribe(event.OnActionExec, func(args ...any) {
+ 					proof.ObserveAction(args[1].(action.Action))
+ 				}, "optimizer-round-proof")
++			}
++			// Preserve the explicit cadence marker even in the ordinary ensemble
++			// without a round-proof tracker. A capped failed run must still
++			// return no statistics; the marker is diagnostic only.
++			var cadenceMarker string
++			if proof != nil || job.Cfg.Settings.OptimizerFrameCap > 0 {
++				eval.SetOptimizerPrintObserver(func(msg string, frame int) {
++					if proof != nil {
++						proof.ObservePrint(msg, frame)
++					}
++					if actor, ok := strings.CutPrefix(msg, "go-team-q-short:"); ok && cadenceMarker == "" {
++						valid := len(actor) > 0 && len(actor) <= 76
++						for _, ch := range actor {
++							if !(ch >= 'A' && ch <= 'Z' || ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9' || ch == '_') {
++								valid = false
++								break
++							}
++						}
++						if valid {
++							cadenceMarker = actor
++						}
++					}
++				})
+ 			}
+ 			s, err := simulation.New(job.Cfg, eval, c)
+ 			if err != nil {
+@@ -73,6 +99,10 @@
+ 			}
+ 			res, err := s.Run()
+ 			if err != nil {
++				if cadenceMarker != "" && job.Cfg.Settings.OptimizerFrameCap > 0 &&
++					strings.HasSuffix(err.Error(), ": incomplete rotation") {
++					err = fmt.Errorf("%w; cadence_marker=%s", err, cadenceMarker)
++				}
+ 				p.errCh <- err
+ 				break
+ 			}

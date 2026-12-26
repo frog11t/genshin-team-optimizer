@@ -14,6 +14,17 @@ function sameGameInput(a,b){
  return rosterFields.every(k=>Object.is(a[k],b[k]))&&
         talentFields.every(k=>Object.is(a.talent?.[k],b.talent?.[k]))
 }
+// GOOD level and ascension describe a legal interval, including the exact
+// pre/post-ascension boundary and the special level 95/100 unlocks.
+const levelCaps=[20,40,50,60,70,80,90]
+export function characterLevelIssue(row) {
+ const {key,level,ascension}=row
+ if(!Number.isInteger(level)||level<1||level>100)return 'Некорректное поле: '+key+' level'
+ if(!Number.isInteger(ascension)||ascension<0||ascension>6)return 'Некорректное поле: '+key+' ascension'
+ if(ascension>0&&level<levelCaps[ascension-1])return 'Уровень ниже заявленной фазы возвышения: '+key
+ if(ascension!==6&&level>levelCaps[ascension])return 'Уровень выше заявленной фазы возвышения: '+key
+ return null
+}
 export function indexGoodCharacters(rows){
  if(!Array.isArray(rows))throw Error('Нет списка персонажей в экспорте GOOD.')
  const chars=new Map()

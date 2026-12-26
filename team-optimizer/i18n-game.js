@@ -6,6 +6,12 @@
 window.GO_I18N_DICTIONARIES??=[];
 window.GO_I18N_DICTIONARIES.push({
   "exact": {
+    "Даника": "Danica",
+    "Пламенный клык льва": "Blazing Lionfang",
+    "Серебряный рассвет": "Silverdawn",
+    "Вешнее половодье": "Torrents of Spring",
+    "Эпохальное пришествие": "Epochal Advent",
+    "Эмпирейское бытие": "Empyrean Sojourn",
     "«Магический супермеч высшего владыки»": "\"Ultimate Overlord's Mega Magic Sword\"",
     "«Улов»": "\"The Catch\"",
     "Азартный игрок": "Gambler",

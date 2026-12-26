@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {sourceRows} from '../../libs/gi/team-optimizer-core/dps-registry-data.mjs'
 import {terminalSettlementFrames,withVerifiedTerminalSettlement} from '../../libs/gi/team-optimizer-core/terminal-settlement.mjs'
 import {buildSimConfig,requiredBurstEnsembleIssue} from '../../libs/gi/team-optimizer-core/sim-adapter.mjs'
+import {finalTailPolicy,sweepEvidence} from '../../libs/gi/team-optimizer-core/final-rotation-sweep.mjs'
 function profile(id){
  const r=sourceRows.find(x=>x.id===id)
  assert.ok(r,id)
@@ -77,4 +78,38 @@ test('existing Itto source requires all four actual casts without optional suppo
  const all=availableRotations({characters:p.members.map(key=>({key,constellation:0})),weapons:[]},null,p.members)
  assert.deepEqual(all.find(x=>x.id===p.id).requiredBursts,updated.requiredBursts)
  assert.ok(!all.some(x=>x.id===p.id+'-support-q-ready'))
+})
+
+test('the final sweep accepts the same audited tail policy used by the native adapter',()=>{
+ for(const [id,frames] of audits){
+  const p=withVerifiedTerminalSettlement(profile(id))
+  const seed=254123,rounds=2,targetLevel=100,targetResistance=.1
+  const simulation={supported:true,profileId:p.id,rounds,seed,targetLevel,targetResistance,dps:100,iterations:96,tailWaitPolicy:frames+'f',
+   roundProof:{schema:'optimizer-round-proof/v1',complete:true,trials:96,qualifiedTrials:96,seed:String(seed),configSha256:'a'.repeat(64),
+    failures:{invalid_marker_trials:0,missing_evidence_trials:0,incomplete_marker_trials:0,no_successful_combat_trials:0},rounds:[{index:0,markerTrials:96,combatTrials:96},{index:1,markerTrials:96,combatTrials:96}]}}
+  assert.equal(finalTailPolicy(p),frames+'f',id)
+  assert.equal(sweepEvidence({rotation:p,simulation},96,{seed,rounds,targetLevel,targetResistance}),true,id)
+  assert.equal(sweepEvidence({rotation:p,simulation:{...simulation,iterations:24}},24,{seed,rounds,targetLevel,targetResistance}),true,id)
+ }
+})
+test('exact custom replay retains audited terminal tail; arbitrary custom rotation cannot extend the cap',()=>{
+ const gearTypes={Lyney:'HuntersBow',Fischl:'HuntersBow',Mona:'ApprenticesNotes',Columbina:'ApprenticesNotes',Chevreuse:'BeginnersProtector',Nicole:'ApprenticesNotes'}
+ for(const id of ['bw8MqrfHjWqH','pQfTHHM8mTcr']){
+  const base=withVerifiedTerminalSettlement(profile(id))
+  const same={...base,kind:'custom',baseId:base.id}
+  const edited={...same,id:'custom-local',body:base.body+' wait(1);'}
+  assert.equal(terminalSettlementFrames(same),300)
+  assert.equal(finalTailPolicy(same),'300f')
+  assert.equal(terminalSettlementFrames(edited),null)
+  assert.equal(terminalSettlementFrames({...same,baseId:'source-unrelated'}),null)
+  assert.equal(terminalSettlementFrames({...same,id:'source-random'}),null)
+  const members=base.members,inventory={characters:members.map(key=>({key,level:90,ascension:6,constellation:0,talent:{auto:1,skill:1,burst:1}})),artifacts:[],weapons:members.map((k,i)=>({id:'wp'+i,key:gearTypes[k],level:1,ascension:0,refinement:1}))}
+  const loadout=Object.fromEntries(members.map((k,i)=>[k,{weaponId:'wp'+i,artifactIds:[null,null,null,null,null]}]))
+  const args={inventory,loadout,members,rounds:2,iterations:96}
+  const original=buildSimConfig({...args,fixedProfile:base}), replay=buildSimConfig({...args,fixedProfile:same})
+  assert.equal(original.supported,true,original.reason)
+  assert.equal(replay.supported,true,replay.reason)
+  assert.equal(replay.config,original.config)
+  assert.equal(replay.tailWaitPolicy,'300f')
+ }
 })

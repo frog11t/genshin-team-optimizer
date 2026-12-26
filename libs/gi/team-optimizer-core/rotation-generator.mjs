@@ -347,6 +347,11 @@ const sort = (s, o, ep) => {
  */
 export function generatedProfiles(members, opts={}) {
   if (!Array.isArray(members)||members.length!==4||new Set(members).size!==4) return [];
+  // Danica's entry skill requires a Will-to-Cleanse refill and an actual
+  // swap-in before the Royal Guard support burst. The generic E/Q module
+  // cannot prove that sequence; retain only real curated source profiles.
+  // 7.3: https://mobalytics.gg/genshin-impact/characters/danica-build-guide
+  if (members[0]==='Sandrone' && members.includes('Danica')) return [];
   // A profiled ally may be a sub-DPS; never promote it over the selected lead.
   const carry=members[0];
   const s=members.filter(c=>c!==carry);

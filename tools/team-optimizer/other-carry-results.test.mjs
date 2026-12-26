@@ -31,7 +31,7 @@ const peak=r=>r?.simulation?.supported?r.simulation.cumulativePeak.dps:-1
 const primary=row(original,profile('main',1),96,150,170)
 const secondary=row(challenger,profile('other',2),96,140,180)
 
-async function mockServer({mixed=false}={}){
+async function mockServer({mixed=false,flippedPrimary=false,limit=undefined}={}){
  const base=profile('base',1)
  const profiles=[base,...Array.from({length:24},(_,i)=>profile('new'+(i+1),i+2))]
  const gear={
@@ -49,18 +49,19 @@ async function mockServer({mixed=false}={}){
    const next=args.loadout[carry].artifactIds[4]===alt.id,id=args.fixedProfile.id
    calls.push({args,next,id})
 
-   if(id==='new24'&&args.iterations===96)return {supported:false,reason:'strict proof failed'}
+   if(id==='new24'&&args.iterations===96&&!flippedPrimary)return {supported:false,reason:'strict proof failed'}
    const dps=id==='new24'?160:id==='new17'?155:id==='new23'?145:next?125:100
    const pk=id==='new24'?240:id==='new23'?235:id==='new17'?180:next?150:120
    const r=simulation(args.fixedProfile,args.iterations,dps,pk)
    r.method='gcsim'
    if(!mixed||id!=='base')r.memberDps={[carry]:dps*.15,Bennett:dps*.05,Furina:dps*.75,Jean:dps*.05}
+   if(flippedPrimary&&id==='new24'&&args.iterations===96)r.memberDps={[carry]:dps*.8,Bennett:dps*.05,Furina:dps*.1,Jean:dps*.05}
    if(id==='new23')delete r.memberDps.Jean
    return r
   }
  }
  const teams={findTeams:()=>({teams:[{members,roles:{},priority:0}],warnings:[]})}
- const output=await runSearch({inventory,carry,locked:members.slice(1),mode:'gear',rvPrior:false,objective:'average'},{
+ const output=await runSearch({inventory,carry,locked:members.slice(1),mode:'gear',rvPrior:false,objective:'average',...(limit===undefined?{}:{limit})},{
    modules:{gear,teams,sim,rotations:{}},executable:'fixture',screenPerRoster:8,concurrency:1
  })
  return {output,calls}
@@ -74,6 +75,15 @@ test('server independently sweeps and confirms secondary-only native results',as
  assert.ok(output.otherCarryResults.every(r=>r.highestDpsCharacter==='Furina'&&r.rankedCarryRole==='other'&&r.simulation.roundProof.complete&&r.simulation.iterations===96))
  assert.ok(output.otherCarryResults.some(r=>r.rotation.id==='new17'),JSON.stringify({rows:output.otherCarryResults.map(r=>[r.rotation.id,r.simulation.dps]),sweep:output.meta.otherCarrySweep}))
  assert.ok(output.meta.otherCarrySweep.loadouts>0&&output.meta.otherCarrySweep.profiles>=25)
+ // A valid result in the independent secondary tab must be counted in coverage.
+ assert.equal(output.meta.teamCandidates,1)
+ assert.equal(output.meta.rostersConfirmed,1)
+ assert.equal(output.meta.verified,1)
+ assert.equal(output.meta.primaryVerified,0)
+ assert.equal(output.meta.otherCarryRosters,1)
+ assert.equal(output.meta.rostersWithoutDps,0)
+ assert.equal(output.meta.rostersWithoutResult,0)
+ assert.equal(output.unavailableRosters.length,0)
  assert.ok(!output.otherCarryResults.some(r=>r.rotation.id==='new23'||r.rotation.id==='new24'))
 })
 test('same roster may have independently qualified primary and secondary rotations',async()=>{
@@ -81,4 +91,25 @@ test('same roster may have independently qualified primary and secondary rotatio
  assert.ok(output.results.some(r=>r.rotation.id==='base'))
  assert.ok(output.otherCarryResults.some(r=>r.rotation.id==='new17'),JSON.stringify({rows:output.otherCarryResults.map(r=>[r.rotation.id,r.simulation.dps]),sweep:output.meta.otherCarrySweep}))
  assert.ok(output.otherCarryResults.every(r=>r.rotation.id!=='base'&&r.simulation.method==='gcsim'))
+ // A roster present in both tabs is one confirmed team, not two.
+ assert.equal(output.meta.rostersConfirmed,1)
+ assert.equal(output.meta.primaryVerified,1)
+ assert.equal(output.meta.otherCarryRosters,1)
+ assert.equal(output.meta.rostersWithoutDps,0)
+})
+
+test('a strict 96-run confirmation from the secondary lane can promote the chosen hero into the primary tab',async()=>{
+ for(const [mixed,limit] of [[false,undefined],[false,1],[true,1]]){
+  const {output,calls}=await mockServer({mixed,flippedPrimary:true,limit})
+  assert.ok(calls.some(c=>c.id==='new24'&&c.args.iterations===24))
+  assert.ok(calls.some(c=>c.id==='new24'&&c.args.iterations===96))
+  assert.equal(output.results[0]?.rotation.id,'new24')
+  assert.equal(output.results[0]?.simulation.roundProof.qualifiedTrials,96)
+  assert.ok(output.results[0].simulation.memberDps[carry]>output.results[0].simulation.memberDps.Furina)
+  assert.ok(output.otherCarryResults.some(r=>r.rotation.id==='new17'))
+  assert.ok(!output.otherCarryResults.some(r=>r.rotation.id==='new24'))
+  assert.equal(output.meta.rostersConfirmed,1)
+  assert.equal(output.meta.primaryVerified,1)
+  assert.equal(output.meta.rostersWithoutDps,0)
+ }
 })

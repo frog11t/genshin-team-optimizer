@@ -29,8 +29,17 @@ const audited = Object.freeze({
   'source-878qCjdgdGGz': ['Tartaglia', /tartaglia burst;\s*$/, 100],
 })
 export function verifiedTerminalFrames(profile){
-  if(profile?.kind!=='curated'||typeof profile.id!=='string'||typeof profile.body!=='string')return null
+  // customProfile keeps the original server-owned profile ID only when the
+  // user's body exactly matches the trusted base. Edited scripts use
+  // custom-local and cannot inherit the special >180f audited exception.
+  const exactCustomBase=profile?.kind==='custom'&&typeof profile.id==='string'&&profile.baseId===profile.id
+  if(profile?.kind!=='curated'&&!exactCustomBase||typeof profile.id!=='string'||typeof profile.body!=='string')return null
   const id=profile.id.replace(/-(?:support-q-ready|oz-q-ready)$/,'')
+  // KQM Sigewinne/Furina/Xiangling/Bennett ends on a FULL Q. Markers
+  // fire on its first wave: C0–3 retain 5 pending waves, C4–6 retain
+  // 13. Paired controls restore exactly 6/14 hits without changing prior rounds.
+  if(id==='source-cycle2-sige-furina-xl-bennett'&&profile.members?.[0]==='Sigewinne'&&/sigewinne burst;\s*$/.test(profile.body))
+    return Number.isInteger(profile.terminalConstellation)&&profile.terminalConstellation>=4?330:130
   const row=Object.hasOwn(audited,id)?audited[id]:null
   if(!row||profile.members?.[0]!==row[0]||!row[1].test(profile.body))return null
   return row[2]

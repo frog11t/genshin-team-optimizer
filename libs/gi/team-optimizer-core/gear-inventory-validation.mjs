@@ -30,11 +30,15 @@ export function artifactDataIssue(a){
  }
  return null
 }
+// HoYoverse cross-save FAQ: these PlayStation-only weapons cannot refine,
+// and their unique effect does not activate on PC/mobile.
+export const isPlayStationExclusiveWeapon=key=>key==='Predator'||key==='SwordOfDescension'
 export function weaponDataIssue(w){
  if(!validKey(w?.key))return 'Некорректный ключ: оружие'
  if(!int(w.level,1,90))return 'Некорректное поле: '+w.key+' level'
  if(!int(w.ascension,0,6))return 'Некорректное поле: '+w.key+' ascension'
  if(!int(w.refinement,1,5))return 'Некорректное поле: refinement'
+ if((isPlayStationExclusiveWeapon(w.key)||w.key==='KagotsurubeIsshin')&&w.refinement!==1)return 'Оружие '+w.key+' не имеет пробуждений выше R1.'
  if(w.level>weaponCaps[w.ascension])return 'Уровень выше заявленной фазы возвышения: '+w.key
  if(w.ascension>0&&w.level<weaponCaps[w.ascension-1])return 'Уровень ниже заявленной фазы возвышения: '+w.key
  return null

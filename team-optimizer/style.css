@@ -124,8 +124,9 @@ summary:hover { color: #d7f5f1; }
 
 /* Local Genshin Optimizer inventory art; keep all names and stats visible. */
 .asset-icon{--icon-size:34px;display:inline-grid;place-items:center;flex:0 0 auto;inline-size:var(--icon-size);block-size:var(--icon-size);border-radius:7px;background:#233746;border:1px solid #4d6573;overflow:hidden;vertical-align:middle}
-.asset-icon img{inline-size:100%;block-size:100%;display:block;object-fit:contain}
-.asset-icon .asset-placeholder{font-size:11px;font-weight:750;color:#acc5cf}
+.asset-icon img{grid-area:1/1;inline-size:100%;block-size:100%;display:block;object-fit:contain;opacity:0}
+.asset-icon.with-image img{opacity:1}
+.asset-icon .asset-placeholder{grid-area:1/1;font-size:11px;font-weight:750;color:#acc5cf}
 .asset-icon.with-image .asset-placeholder{display:none}
 .asset-icon[data-rarity="5"]{background:linear-gradient(160deg,#6a4734,#af7945);border-color:#b99460}
 .asset-icon[data-rarity="4"]{background:linear-gradient(160deg,#443758,#674978);border-color:#886ea0}
@@ -433,3 +434,20 @@ input[type=number]{width:100%;padding:9px;border:1px solid #50636e;border-radius
 .other-damage-leader-line strong{color:#c2ecd6}
 .role-empty{padding:8px 12px}
 @media(max-width:600px){.result-role-button{font-size:.8rem;padding:7px 8px}.other-damage-leader{gap:3px 10px}.result-role-tabs{gap:5px}}
+
+/* Source-gated diagnostics, deliberately outside the ranked result tabs. */
+.conditional-section{margin-top:18px;padding-top:10px;border-top:1px solid #7f6743}
+.conditional-section h3{color:#f0ca86;margin:0 0 5px}
+.conditional-section .small{margin:0 0 9px}
+.conditional-card{margin:7px 0;border:1px solid #806a48;border-radius:8px;background:#25291f;overflow:hidden}
+.conditional-card>summary{padding:8px 10px;cursor:pointer}
+.conditional-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px}
+.conditional-badge{display:inline-flex;white-space:nowrap;color:#f7d596;background:#483b25;border:1px solid #ab8247;padding:1px 4px;border-radius:4px;font-size:.7rem;font-variant-numeric:tabular-nums}
+.conditional-dps{display:inline-flex;flex-wrap:wrap;align-items:baseline;gap:5px;color:#d4be91;font-size:.8rem}
+.conditional-dps strong{color:#f3c979}
+.conditional-requirements{display:flex;flex-wrap:wrap;gap:4px 12px;margin-top:5px}
+.conditional-requirement{display:inline-flex;gap:6px;align-items:baseline;color:#e4bf83;font-size:.8rem;margin:0}
+.conditional-body{padding:9px 10px;border-top:1px solid #65583c}
+.conditional-body .rotation-code{margin-block:6px;max-height:180px;overflow:auto}
+@media(max-width:600px){.conditional-head{gap:5px}.conditional-requirement{flex-wrap:wrap;gap:4px}.conditional-dps{font-size:.77rem}}
+.carry-status[data-kind=conditional]{color:#f3ce91;background:#483b25}

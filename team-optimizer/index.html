@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Оптимизация отряда · Genshin Optimizer</title><link rel="stylesheet" href="./style.css?v=team-exclusions1&recent-results=3&local-draft=1&copy-controls=1&simpler=1&off-set-upgrade=1&compact-controls=1&global-results=1&carry-portraits=1&inventory-profiles=2&compare=1&locale=1&compact-ranking=1&role-tabs=1"><link rel="stylesheet" href="./detail-dashboard.css?v=1"><script src="./detail-dashboard.js?v=1"></script><script src="./icons.js?v=equipped3"></script><script src="./artifact-rv.js?v=carries1"></script><script src="./i18n-static.js?v=1"></script><script src="./i18n-app-controls.js?v=2"></script><script src="./i18n-app-results.js?v=2"></script><script src="./i18n-game.js?v=1"></script><script src="./i18n-dashboard.js?v=1"></script><script src="./i18n-backend.js?v=2"></script><script src="./i18n.js?v=1"></script><script type="module" src="./app.js?v=team-exclusions1&session-results=1&import-resilience=1&cold-guards=1&recent-results=3&local-draft=1&copy-controls=1&main-dd=1&active-db=1&traveler-forms=1&artifact-minimum=1&simpler=1&off-set-upgrade=1&history-top-five=1&global-results=1&carry-portraits=1&dashboard=1&inventory-profiles=2&compare=1&locale=1&project-history=1&role-tabs=1"></script></head>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Оптимизация отряда · Genshin Optimizer</title><link rel="stylesheet" href="./style.css?v=team-exclusions1&recent-results=3&local-draft=1&copy-controls=1&simpler=1&off-set-upgrade=1&compact-controls=1&global-results=1&carry-portraits=1&inventory-profiles=2&compare=1&locale=1&compact-ranking=1&role-tabs=1&icon-retry=1&conditional-results=1"><link rel="stylesheet" href="./detail-dashboard.css?v=3"><script src="./detail-dashboard.js?v=3"></script><script src="./icons.js?v=equipped3"></script><script src="./artifact-rv.js?v=carries1"></script><script src="./i18n-static.js?v=3"></script><script src="./i18n-app-controls.js?v=2"></script><script src="./i18n-app-results.js?v=4"></script><script src="./i18n-game.js?v=2"></script><script src="./i18n-dashboard.js?v=2"></script><script src="./i18n-backend.js?v=2"></script><script src="./i18n.js?v=1"></script><script type="module" src="./app.js?v=team-exclusions1&session-results=1&import-resilience=1&cold-guards=1&recent-results=3&local-draft=1&copy-controls=1&main-dd=1&active-db=1&traveler-forms=1&artifact-minimum=1&simpler=1&off-set-upgrade=1&history-top-five=1&global-results=1&carry-portraits=1&dashboard=1&inventory-profiles=2&compare=1&locale=1&project-history=1&role-tabs=1&icon-retry=1&catalog73=1&conditional-results=1"></script></head>
 <body><main>
 <header class="hero"><h1>Оптимизировать отряд</h1><button id="language-toggle" class="secondary language-toggle" type="button" aria-label="Переключить на английский" title="Переключить на английский">EN</button></header>
 <section aria-labelledby="h-import"><div class="sec"><span>01</span><h2 id="h-import">Твой инвентарь</h2></div>
@@ -32,7 +32,7 @@
 <details><summary>Параметры симуляции</summary>
 <label class="check"><input type="checkbox" id="artifact-level-filter" checked> Минимальный уровень артефактов: 5★ +19, 4★ +15</label>
 <label class="check"><input type="checkbox" id="rv-prior-search" checked> Дополнительно проверять сборки по весам роллов ДД</label>
-<div class="grid"><label>Ротации для симуляции<select id="rounds"><option value="2">2 круга</option><option value="3">3 круга</option><option value="6">6 кругов</option></select></label><label>Цель<select id="freezable"><option value="false">Не замораживается</option><option value="true" selected>Замораживаемая</option></select></label>
+<div class="grid"><label>Ротации для симуляции<select id="rounds"><option value="2">2 круга</option><option value="3">3 круга</option><option value="4">4 круга</option><option value="5">5 кругов</option><option value="6">6 кругов</option></select></label><label>Цель<select id="freezable"><option value="false">Не замораживается</option><option value="true" selected>Замораживаемая</option></select></label>
 <label>Уровень цели<input type="number" id="target-level" min="1" max="120" step="1" value="100" required></label>
 <label>Базовое сопротивление цели, %<input type="number" id="target-resistance" min="-100" max="100" step="0.1" value="10" required></label></div>
 </details>
@@ -51,7 +51,7 @@
  <input type="search" id="carry-filter" aria-label="Поиск главного героя" aria-controls="carry-choice-grid" placeholder="Найти по имени" autocomplete="off" enterkeyhint="search" autofocus>
  <div id="carry-choice-grid" role="group" aria-label="Доступные герои"></div>
 </dialog>
-<p id="server-upgrade" class="warn" hidden>Закрой старый оптимизатор, запусти Start-Team-Optimizer.cmd и обнови вкладку.</p>
+<p id="server-upgrade" class="warn" hidden>Закрой старый оптимизатор, запусти Start-Team-Optimizer.bat и обнови вкладку.</p>
 <div class="status" id="status" role="status" aria-live="polite"></div>
 <section class="job-progress" id="job-progress" aria-label="Прогресс оптимизации" hidden>
  <div class="job-head" aria-live="polite"><strong id="job-stage">Подготовка</strong><span id="job-count"></span></div>
@@ -67,6 +67,11 @@
   <p class="small muted" id="result-coverage" hidden></p>
   <div id="results"></div>
   <button type="button" class="secondary" id="show-more" hidden>Показать ещё</button>
+  <section id="conditional-section" class="conditional-section" aria-labelledby="h-conditional" hidden>
+    <h3 id="h-conditional">Условные ротации</h3>
+    <p class="small muted">Не хватает созвездий у союзников. Эти расчёты не входят в рейтинг отрядов.</p>
+    <div id="conditional-results"></div>
+  </section>
   <button type="button" class="secondary" id="save" hidden>Скачать результаты (JSON)</button>
 </section>
 </main></body></html>

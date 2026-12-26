@@ -2,6 +2,12 @@
 // Match dynamic UI sentences only; keep user data, numerical DPS and rotation DSL intact.
 (() => {
   const exact = {
+    'Условные ротации': 'Conditional rotations',
+    'условные ротации': 'conditional rotations',
+    'Не хватает созвездий у союзников. Эти расчёты не входят в рейтинг отрядов.': 'Supports need more constellations. These calculations are not ranked with verified teams.',
+    'Условный DPS на текущих созвездиях:': 'Conditional DPS at current constellations:',
+    'Есть условные ротации без подтверждённого DPS.': 'Conditional rotations are available without verified DPS.',
+    'Расчёт ротации не выполнен.': 'Rotation calculation did not complete.',
     'Выбранный герой лидирует': 'Selected character leads damage',
     'Другой герой наносит больше урона': 'Other damage leader',
     'Лидер урона:': 'Damage leader:',
@@ -81,7 +87,7 @@
     'Выбери трёх союзников.': 'Select three teammates.',
     'Подготовка': 'Preparing',
     'Идёт поиск…': 'Searching…',
-    'Локальный сервис не ответил JSON. Перезапусти Start-Team-Optimizer.cmd.': 'The local service did not return JSON. Restart Start-Team-Optimizer.cmd.',
+    'Локальный сервис не ответил JSON. Перезапусти Start-Team-Optimizer.bat.': 'The local service did not return JSON. Restart Start-Team-Optimizer.bat.',
     'Локальный сервис вернул неполный результат.': 'The local service returned an incomplete result.',
     'Изменился режим проверки симулятора. Обнови страницу и повтори расчёт.': 'The simulation verification mode changed. Refresh the page and run the calculation again.',
     'Симулятор не подтвердил все круги 96 прогонов. Результат не сохранён.': 'The simulator could not verify every rotation cycle across all 96 runs. This result was not saved.',
@@ -171,7 +177,12 @@
   Object.assign(exact,rotationLabels);
   const n = '([0-9][0-9.,\\s\\u00a0\\u202f]*?)';
   const patterns = [
+    [/^Требуется C(\d+) для ротации$/, 'Requires C$1 for this rotation'],
+    [/^Кругов: (\d+) · (.+) с$/, 'Rounds: $1 · $2 s'],
+    [/^Не рассчитано из-за лимита проверки: (\d+)$/, 'Not calculated due to the diagnostic limit: $1'],
     [/^Коломбина: до (\d+) окон лунной бутонизации$/, 'Columbina: up to $1 Lunar-Bloom windows'],
+    [/^Исходная ротация рассчитана на меньшее число кругов\. Выбери максимум (\d+)\.$/, 'The original rotation supports fewer cycles. Select a maximum of $1.'],
+    [/^Число кругов для этой исходной ротации ограничено: максимум (\d+)\.$/, 'This original rotation supports at most $1 cycles.'],
     [/^Симуляция недоступна: Не выполнена обязательная ульта: (.+)\.$/, 'Simulation unavailable: a required Elemental Burst was not cast: $1.'],
     [/^Симуляция недоступна: Ожидание энергии задержало обязательную ульту: (.+)\.$/, 'Simulation unavailable: waiting for Energy delayed a required Elemental Burst: $1.'],
     [/^Симуляция недоступна: (.+)$/s, 'Simulation unavailable: $1'],

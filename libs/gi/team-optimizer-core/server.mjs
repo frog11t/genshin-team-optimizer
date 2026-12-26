@@ -3,7 +3,7 @@ import {kzEligible,kzOptionalComparisons,exactSource} from './kazuha-compare.mjs
 import {furinaCandaceStudyGear} from './sourced-furina-candace.mjs'
 import {exactFurinaC6AuthoredBody,furinaC6PlungeGear} from './sourced-furina-c6.mjs'
 import {barbaraNilouSource,proposeBarbaraNilouEnergy} from './barbara-nilou-energy.mjs'
-import {indexGoodCharacters, travelerTrainingInventory} from './good-character-identity.mjs'
+import {indexGoodCharacters, travelerTrainingInventory, characterLevelIssue} from './good-character-identity.mjs'
 import {indexOwnedPhysicalItems} from './physical-inventory-index.mjs'
 import {artifactDataIssue,weaponDataIssue} from './gear-inventory-validation.mjs'
 import {rotationBehaviorKey as profileKey} from './rotation-behavior.mjs'
@@ -30,6 +30,15 @@ import {createSearchJobs} from './search-jobs.mjs'
 import {createProjectHistoryStore,HISTORY_MAX_BYTES} from './history-store.mjs'
 import {composed,reserveRotationCoverage,allDraftRecovery,missingAllDraftRecovery} from './rotation-selection.mjs'
 import {carryDiversityPlans,proposeCarryDiversity,CARRY_DIVERSITY_MIN,CARRY_DIVERSITY_FOCUS} from './carry-diversity.mjs'
+import {proposeCarryWeaponDiversity} from './carry-weapon-diversity.mjs'
+import {proposeCarryWeaponPairRecovery} from './carry-weapon-pair-recovery.mjs'
+import {proposeRequiredBurstRecovery,auditRequiredBurstRecovery} from './required-burst-recovery.mjs'
+import {proposeSigewinneSourceGear} from './sigewinne-source-gear.mjs'
+import {proposeSelectedSupportSourceGear} from './selected-support-source-gear.mjs'
+import {proposeKazuhaSourceEnergy,kazuhaSourceEnergyId} from './kazuha-source-energy.mjs'
+import {proposeNilouSourceGear} from './nilou-source-gear.mjs'
+import {proposeSethosDoubleBurstGear} from './sethos-double-burst-gear.mjs'
+import {proposeNaviaSourceGear,naviaSourceGearId} from './navia-source-gear.mjs'
 import {planFinalRotationSweep,finalConfirmQueues,sweepEvidence,finalRotationIdentity} from './final-rotation-sweep.mjs'
 import {proposeSupportWeaponNeighbors,proposeMonaSupportBooks} from './support-weapon-neighbors.mjs'
 import {inactiveBurstEffects,proposeInactiveBurstNeighbors} from './support-action-neighbors.mjs'
@@ -39,8 +48,9 @@ import {proposeNeferSupportLayouts} from './nefer-support-layouts.mjs'
 import {proposeIttoSoloGeoEnergy,proposeIttoErSands,proposeIttoDoubleHydroErSands,ittoDoubleHydroEnergyProfile,ittoDoubleHydroEnergySource} from './itto-authored-rotations.mjs'
 import {citlaliMeltCatchId,citlaliMeltCoreId,citlaliMeltStrictId,isCitlaliMeltEnergyDraft,citlaliMeltNeedsQ,proposeCitlaliMeltEnergy} from './citlali-melt-energy.mjs'
 import {ENGINE_ACTORS, ENGINE_CARRIES, ENGINE_TRAVELERS, supportedEngineRoster} from './engine-catalog.mjs'
+import {conditionalSupportSearch} from './conditional-support-search.mjs'
 
-export const TEAM_OPTIMIZER_BUILD='combat-audit-v2-ayaka-itto1-buffaudit2-sourceqa1-role-tabs1'
+export const TEAM_OPTIMIZER_BUILD='combat-audit-v4-v0.1.7-beta'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const core = new URL('./', import.meta.url)
@@ -100,12 +110,32 @@ function customRotation(raw,members,inventory){
     throw fail('Своя ротация привязана к этому составу из четырёх героев.')
   if(raw.baseId!==undefined&&raw.baseId!==''&&(typeof raw.baseId!=='string'||!/^[a-zA-Z0-9-]{1,90}$/.test(raw.baseId)))throw fail('Некорректный исходный сценарий.')
   try{
-   const body=exactFurinaC6AuthoredBody(inventory,members,raw.baseId,raw.body)??validateRotationBody(raw.body,members)
+   const body=validateRotationBody(raw.body,members)
    return {members:[...raw.members],baseId:raw.baseId||null,body}
-  }catch(e){throw fail(e.message)}
+  }catch(e){
+   // Some existing trusted profiles use advanced native DSL constructs that
+   // the deliberately restricted custom editor must not admit for arbitrary
+   // input. Permit an exact no-op replay only when the requested ID, roster,
+   // current inventory gates and full body match a server-owned profile.
+   const candidate=typeof raw.body==='string'&&raw.body.length<=5000?raw.body.trim():null
+   let exact=false
+   if(typeof raw.baseId==='string'&&candidate){
+     try{exact=startupSim.availableRotations(inventory,null,members).some(p=>p.id===raw.baseId&&p.body.trim()===candidate)}catch{}
+   }
+   if(exact||exactFurinaC6AuthoredBody(inventory,members,raw.baseId,raw.body))
+     return {members:[...raw.members],baseId:raw.baseId,body:candidate,exactBaseOnly:true}
+   throw fail(e.message)
+  }
+}
+function findCustomBase(spec,profiles){
+  // Legacy catalogs can expose the same ID for different behavior; exact bytes
+  // must win over the first label match. Never run relaxed text on another base.
+  const exact=profiles.find(p=>p.id===spec.baseId&&p.body.trim()===spec.body)
+  return exact??(spec.exactBaseOnly?null:profiles.find(p=>p.id===spec.baseId))
 }
 function customProfile(spec,base,carry){
   if(base&&spec.body===base.body.trim())return {...base,kind:'custom',baseId:base.id,label:'Моя ротация'}
+  if(spec.exactBaseOnly)return null
   return {id:'custom-local',baseId:spec.baseId,label:'Моя ротация',kind:'custom',body:spec.body,
     active:base?.active??carry.toLowerCase(),members:base?.members??spec.members,distance:base?.distance,settleFrames:base?.settleFrames,
     customTail:base?.id==='nefer-two-swaps'?'nefer-two-swaps':undefined}
@@ -120,7 +150,17 @@ export function validateInput(b) {
   const locked = toKeys(b.locked,4,'закреплённые герои').filter(x=>x!==b.carry)
   if (locked.length > 3) throw fail('Можно закрепить не больше трёх союзников.')
   let canonicalCharacters
-  try{canonicalCharacters=indexGoodCharacters(b.inventory.characters)}catch(err){throw fail(err.message)}
+  try{
+    canonicalCharacters=indexGoodCharacters(b.inventory.characters)
+    for(const row of canonicalCharacters.values()){
+      const issue=characterLevelIssue(row)
+      if(issue)throw Error(issue)
+    }
+    // Every consumer sees the same physical identity map, including searches
+    // with the artifact-level filter disabled and duplicate IDs on unselected items.
+    indexOwnedPhysicalItems(b.inventory.weapons,'weapon')
+    indexOwnedPhysicalItems(b.inventory.artifacts,'artifact')
+  }catch(err){throw fail(err.message)}
   const inventory=travelerTrainingInventory(b.inventory,canonicalCharacters)
   const ownedKeys=new Set(inventory.characters.map(x=>x.key))
   if (!ownedKeys.has(b.carry)) throw fail('Основного персонажа нет в инвентаре.')
@@ -170,7 +210,7 @@ export async function runRotationReplay(raw,deps={}){
   if(!plain(raw)||!Array.isArray(raw.members)||raw.members.length!==4||raw.members.some(x=>!own(x))||raw.carry!==raw.members[0]||new Set(raw.members).size!==4)
     throw fail('Сначала выбери сохранённый результат с полным отрядом.')
   const rounds=raw.rounds??2
-  if(![2,3].includes(rounds))throw fail('Для проверки своей ротации доступны 2 или 3 круга.')
+  if(!Number.isInteger(rounds)||rounds<2||rounds>6)throw fail('Для проверки своей ротации доступны от 2 до 6 кругов.')
   const b=validateInput({...raw,mode:'gear',locked:raw.members.slice(1),excluded:[],rounds})
   if(!b.customRotation)throw fail('Вставь команды своей ротации.')
   const idOk=(x)=>typeof x==='string'&&x.length>0&&x.length<200&&!/[\u0000-\u001F]/.test(x)
@@ -189,8 +229,9 @@ export async function runRotationReplay(raw,deps={}){
   const seeded=typeof sim.supportsSeed==='function'&&await sim.supportsSeed(deps.executable)?254123:undefined
   const requireNativeRoundProof=await nativeRoundProofAvailable(sim,deps.executable)
   const known=sim.availableRotations(b.inventory,loadout,raw.members)
-  const selected=known.find(p=>p.id===b.customRotation.baseId)
+  const selected=findCustomBase(b.customRotation,known)
   const profile=customProfile(b.customRotation,selected,b.carry)
+  if(!profile)throw fail('Исходная ротация недоступна для выбранной экипировки. Выбери другой сценарий.')
   const go=async p=>{
    const result=await sim.simulateTeam({inventory:b.inventory,simMemo,loadout,members:raw.members,profileId:p.id,fixedProfile:p,rounds,
     iterations:96,freezable:b.freezable,targetLevel:b.targetLevel,targetResistance:b.targetResistance,
@@ -350,6 +391,17 @@ export async function runSearch(raw, deps={}) {
     // otherwise the generic beam can give Furina's only eligible sands away.
     const ayakaFurinaRecovery=ayakaHasErSands&&team.members.length===4&&
       ['KamisatoAyaka','Furina','Escoffier','Rosaria'].every(k=>team.members.includes(k))
+    // Exact Charlotte/Furina/Kazuha guide: the 4-round source can require
+    // ER across the whole roster, not only on Ayaka. Keep one legal owned
+    // challenger without altering the guide's burst cadence.
+    const ayakaCharlotteRecovery=executable&&!b.customRotation&&b.rounds>=4&&ayakaHasErSands&&team.members.length===4&&
+      ['KamisatoAyaka','Charlotte','Furina','KaedeharaKazuha'].every(k=>team.members.includes(k))
+    const ayakaCharlotteDraft=ayakaCharlotteRecovery?searchGearPrepared(gearInventory,team.members,{
+      ...options,seedLayouts:false,maxBuilds:1,limit:1,teamBuilds:1,
+      profiles:Object.fromEntries(team.members.map(c=>[c,{...options.profiles?.[c],
+        weights:{...options.profiles?.[c]?.weights,enerRech_:Math.max(c==='KamisatoAyaka'?4:6,options.profiles?.[c]?.weights?.enerRech_??0)},
+        mainStats:{...options.profiles?.[c]?.mainStats,sands:['enerRech_'],goblet:[],circlet:[]}}]))
+    }).builds.slice(0,1).map(x=>({...x,gearSource:'ayaka-er-charlotte-team'})):[]
     const ayakaEnergy=[...(ayakaHasErSands?[{}]:[]),...(ayakaFavonius?[{id:ayakaFavonius}]:[]),
       ...(ayakaFurinaRecovery?[{furina:true}]:[])].flatMap(({id,furina})=>{
       const battery=team.members.find(x=>['Diona','Charlotte','Rosaria','Kaeya'].includes(x))
@@ -395,7 +447,45 @@ export async function runSearch(raw, deps={}) {
     const neferLayouts=proposeNeferSupportLayouts(gearInventory,team.members,searchGearPrepared,{options,anchor:original?.assignments})
     const enCitlali=proposeCitlaliMeltEnergy(gearInventory,team.members,searchGearPrepared,{options,anchor:original?.assignments})
     const ittoEnergy=proposeIttoErSands(gearInventory,team.members,searchGearPrepared,{options,anchor:original?.assignments})
-    const candidates=[...neferLayouts,original&&{...original,gearSource:'search'},...enCitlali,...ayakaEnergy,...ittoEnergy,geoPyroEnergy[0],carryDrafts[0],emDrafts[0],
+    // This exact C0-compatible construct source contains two subrotations
+    // with hard Q casts. Ordinary gear proposals time out; actual owned
+    // moderate-ER drafts passed 96x2/4 with no skill/energy wait. Reserve
+    // this source-specific package independently of the normal shortlist.
+    const chioriGeoEnergy=!b.customRotation&&sameRoster(team.members,['Chiori','Gorou','Zhongli','Albedo'])&&b.carry==='Chiori'
+      ?searchGearPrepared(gearInventory,team.members,{...options,seedLayouts:false,maxBuilds:4,teamBuilds:4,
+        profiles:Object.fromEntries(team.members.map(k=>[k,{...options.profiles?.[k],weights:{...options.profiles?.[k]?.weights,
+          enerRech_:Math.max(2.5,options.profiles?.[k]?.weights?.enerRech_??0)}}]))}).builds.map(x=>({...x,gearSource:'chiori-geo-er'})):[]
+    // This exact Alhaitham + Varesa source commits all four Bursts each
+    // round. Ordinary drafts time out or wait illegally; a moderate ER
+    // package on the actual owned pool passed both 96-trial horizons.
+    const alhaithamVaresaEnergy=!b.customRotation&&b.carry==='Alhaitham'&&sameRoster(team.members,['Alhaitham','Nahida','Varesa','Fischl'])
+      ?searchGearPrepared(gearInventory,team.members,{...options,seedLayouts:false,maxBuilds:4,teamBuilds:4,
+        profiles:Object.fromEntries(team.members.map(k=>[k,{...options.profiles?.[k],weights:{...options.profiles?.[k]?.weights,
+          enerRech_:Math.max(2.5,options.profiles?.[k]?.weights?.enerRech_??0)}}]))}).builds.map(x=>({...x,gearSource:'alhaitham-varesa-er'})):[]
+    const kazuhaSourceAnchors=executable&&!b.customRotation&&b.carry==='KaedeharaKazuha'&&sameRoster(team.members,['KaedeharaKazuha','Faruzan','Furina','Escoffier'])&&
+      sim.availableRotations?.(b.inventory,original?.assignments,team.members)?.some(p=>p.id===kazuhaSourceEnergyId)
+      ?builds:[]
+    const sigewinneSourceDrafts=executable&&!b.customRotation?
+      proposeSigewinneSourceGear(gearInventory,team.members,searchGearPrepared,{options}):[]
+    const nilouSourceDrafts=executable&&!b.customRotation?
+      proposeNilouSourceGear(gearInventory,team.members,searchGearPrepared,{options}):[]
+    // KQM Flins guide names Prospector's Shovel as the best freely craftable
+    // option for Lunar-Charged. The exact Durin/Columbina/Ineffa profile
+    // requires two mini bursts plus support bursts: simply promoting this ATK
+    // weapon in the ordinary shortlist can remove the only ER-ready anchor.
+    // Reserve a bounded, fixed-owned-shovel energy package without removing
+    // any regular drafts; native DPS and required-burst gates decide.
+    const flinsShovelOwned=executable&&!b.customRotation&&b.carry==='Flins'&&options.fixedWeapons?.Flins==null&&sameRoster(team.members,['Flins','Durin','Columbina','Ineffa'])
+      ?[...indexOwnedPhysicalItems(gearInventory.weapons,'weapon')].filter(([,w])=>w.key==='ProspectorsShovel'&&!weaponDataIssue(w)&&!(b.respectLocks&&w.lock&&w.location!=='Flins')&&!(w.location&&w.location!=='Flins'&&(options.allowBorrow===false||options.protectedCharacters?.includes(w.location))))
+        .sort(([,a],[,z])=>z.level-a.level||z.refinement-a.refinement||z.ascension-a.ascension)[0]?.[0]
+      :undefined
+    const flinsShovelDrafts=flinsShovelOwned?searchGearPrepared(gearInventory,team.members,{...options,seedLayouts:false,maxBuilds:3,teamBuilds:3,
+      fixedWeapons:{...options.fixedWeapons,Flins:flinsShovelOwned},
+      profiles:Object.fromEntries(team.members.map(k=>[k,{...options.profiles?.[k],weights:{enerRech_:k==='Ineffa'?2:7,...options.profiles?.[k]?.weights}}]))
+    }).builds.map(x=>({...x,gearSource:'flins-shovel-er'})):[]
+    const sethosDoubleBurstDrafts=executable&&!b.customRotation?
+      proposeSethosDoubleBurstGear(gearInventory,team.members,searchGearPrepared,{options}):[]
+    const candidates=[...neferLayouts,original&&{...original,gearSource:'search'},...sigewinneSourceDrafts,...nilouSourceDrafts,...sethosDoubleBurstDrafts,...flinsShovelDrafts,...enCitlali,...ayakaEnergy,...ayakaCharlotteDraft,...ittoEnergy,...chioriGeoEnergy,...alhaithamVaresaEnergy,geoPyroEnergy[0],carryDrafts[0],emDrafts[0],
       ...kept,...carryDrafts.slice(1,2),...builds.slice(1,6).map(z=>({...z,gearSource:'search'})),...xiaoEnergy,...travelerSwordDraft].filter(Boolean)
     // Keep the ordinary shortlist anchor at index 0 when it is not the exact same physical draft.
     const anchorIndex=candidates.findIndex(z=>z.gearSource==='search'&&z.assignments===original?.assignments)
@@ -433,7 +523,7 @@ export async function runSearch(raw, deps={}) {
       ittoDoubleHydroEnergy?{draft:ittoDoubleHydroEnergy,profile:ittoDoubleHydroEnergyProfile,source:ittoDoubleHydroEnergySource}:
       chascaFischlEnergy?{draft:chascaFischlEnergy,profile:'source-C8HbCMkfj9mg-support-q-ready',source:'chasca-fischl-er-sands'}:
       barbaraEnergy?{draft:barbaraEnergy,profile:barbaraNilouSource,source:'barbara-nilou-favonius-energy'}:null
-    perTeam.push({team,builds:finalists,equipped,options,supportErComparison,favoniusBaseKey:executable&&original&&gear.proposeFavoniusCritNeighbors
+    perTeam.push({team,builds:finalists,equipped,options,supportErComparison,kazuhaSourceAnchors,favoniusBaseKey:executable&&original&&gear.proposeFavoniusCritNeighbors
       ?gearKey(original.assignments,team.members):null})
   }
   const screen=[],preview=[],runnableWithGear=new Set()
@@ -468,7 +558,7 @@ export async function runSearch(raw, deps={}) {
         ? [generated[0],curated[0],...generated.slice(1),...curated.slice(1),...crossed]
         : [generated[0],curated[0],generated[1],curated[1],crossed.length?crossed[(i-1)%crossed.length]:null]
       const typed=b.customRotation&&sameRoster(b.customRotation.members,team.members)
-        ?customProfile(b.customRotation,profiles.find(p=>p.id===b.customRotation.baseId),b.carry):null
+        ?customProfile(b.customRotation,findCustomBase(b.customRotation,profiles),b.carry):null
       const unique=new Set()
       // A user's script only competes in its own fixed roster; each legal
       // equipment option adds one actual simulation of that script.
@@ -592,6 +682,34 @@ export async function runSearch(raw, deps={}) {
         }
       }
     }
+    // These exact Nicole/Xilonen support aliases retain the source's actual carry
+    // for owned gear drafting. Add independent screens, preserving the
+    // selected support, original action order, and ordinary shortlist.
+    if(executable&&!b.customRotation&&['Nicole','Xilonen'].includes(b.carry)&&typeof sim.availableRotations==='function'){
+      for(const draft of proposeSelectedSupportSourceGear(gearInventory,team.members,searchGearPrepared,{options})){
+        if(!usesTravelerSignature(draft.assignments))continue
+        const p=sim.availableRotations(b.inventory,draft.assignments,team.members).find(p=>p.id===draft.sourceId)
+        const row={...team,assignments:draft.assignments,heuristicScore:draft.score,gearSource:draft.gearSource}
+        if(p&&!ordinary.some(x=>favoniusSignature(x.row,x.p)===favoniusSignature(row,p))){
+          screen.push({row,p});++proposedTrials
+          if(!builds.some(x=>gearKey(x.assignments,team.members)===gearKey(draft.assignments,team.members)))++gearCount
+        }
+      }
+    }
+    // Independently budget the source-backed Navia/Bennett weapon pair,
+    // preserving the ordinary screen and all existing physical constraints.
+    if(executable&&!b.customRotation&&b.carry==='Navia'){
+      const drafts=proposeNaviaSourceGear(gearInventory,team.members,searchGearPrepared,{options})
+      for(const draft of drafts){
+        if(!usesTravelerSignature(draft.assignments))continue
+        const p=sim.availableRotations(b.inventory,draft.assignments,team.members).find(p=>p.id===naviaSourceGearId)
+        if(p&&!ordinary.some(x=>gearKey(x.row.assignments,team.members)===gearKey(draft.assignments,team.members)&&profileKey(x.p)===profileKey(p))){
+          screen.push({row:{...team,assignments:draft.assignments,heuristicScore:draft.score,gearSource:draft.gearSource},p})
+          ++proposedTrials
+          if(!builds.some(x=>gearKey(x.assignments,team.members)===gearKey(draft.assignments,team.members)))++gearCount
+        }
+      }
+    }
     if(supportErComparison){
       const {draft,profile,source}=supportErComparison
       const assignments=draft.assignments
@@ -612,7 +730,7 @@ export async function runSearch(raw, deps={}) {
         ?'Симулятор не подключён.':'Нет подходящего модуля ротации для одного или нескольких героев.'}})
   }
   const fan=boundedWorkers(deps.concurrency)
-  const simCall=async ({row,p},iterations,rollProbe)=>{
+  const simCall=async ({row,p},iterations,rollProbe,forceAudit=false)=>{
     try {
       const result=await sim.simulateTeam({
         inventory:b.inventory,simMemo,loadout:row.assignments,members:row.members,profileId:p.id,fixedProfile:p,rounds:b.rounds,iterations,freezable:b.freezable,targetLevel:b.targetLevel,targetResistance:b.targetResistance,
@@ -620,7 +738,7 @@ export async function runSearch(raw, deps={}) {
         // A source script optimized for another inventory may wait for
         // energy/cooldown that this one cannot provide. Try other evidence
         // within the roster rather than let one script monopolize the PC.
-        timeoutMs:p.id?.startsWith('source-')?(iterations>=96?7500:3200):25000,audit:iterations>=96,requireNativeRoundProof:strictFinalEvidence&&iterations>=96,rollProbe
+        timeoutMs:p.id?.startsWith('source-')?(iterations>=96?7500:3200):25000,audit:forceAudit||iterations>=96,requireNativeRoundProof:strictFinalEvidence&&iterations>=96,rollProbe
       })
       if(result.resourceBlocked)throw fail(result.reason,503)
       return {...row,rotation:p,simulation:result}
@@ -632,6 +750,81 @@ export async function runSearch(raw, deps={}) {
        rvGear:b.rvPrior&&fixedSeed?2*Math.min(16,perTeam.length):0,
        confirm:expectedConfirm,comparison:b.compareEquipped?Math.min(b.limit??8,perTeam.length):0}
   const prelim=await track('screen',screen,fan,x=>simCall(x,24),plan)
+  // Ganyu's exact source can jam on 4-round energy even when another
+  // physically owned bow completes it. Keep the original failure and
+  // test bounded weapon-only alternatives on the same source sequence.
+  if(executable&&!b.customRotation&&b.rounds>2&&b.carry==='Ganyu'){
+    const recoveryPlan=perTeam.find(x=>sameRoster(x.team.members,['Ganyu','Furina','Escoffier','Citlali']))
+    const exact='source-FwHCB8KH9qdp-support-q-ready'
+    if(recoveryPlan&&!prelim.some(r=>rosterKey(r)===rosterKey(recoveryPlan.team)&&r.simulation?.supported)){
+      const attempts=prelim.filter(r=>rosterKey(r)===rosterKey(recoveryPlan.team)&&r.rotation?.id===exact)
+      const seen=new Set(), drafts=[], draftCap=24
+      for(const anchor of attempts){
+        if(drafts.length>=draftCap)break
+        const occupied=new Set(anchor.members.map(k=>String(anchor.assignments[k].weaponId)))
+        const favInventory={...gearInventory,weapons:[...indexOwnedPhysicalItems(gearInventory.weapons,'weapon')].filter(([id,w])=>occupied.has(id)||w.key==='FavoniusWarbow').map(([id,w])=>({...w,id}))}
+        const opts={options:{...recoveryPlan.options,weaponTypes:sim.knownWeaponTypes,characterWeaponTypes:sim.knownCharacterWeaponTypes},seen:new Set(),limit:3}
+        for(const proposed of [...proposeCarryWeaponDiversity(gearInventory,anchor,b.carry,opts),...proposeCarryWeaponDiversity(favInventory,anchor,b.carry,opts)]){
+          const key=gearKey(proposed.assignments,recoveryPlan.team.members)
+          if(drafts.length>=draftCap)break
+          if(seen.has(key)||!usesTravelerSignature(proposed.assignments))continue
+          seen.add(key)
+          drafts.push({row:{...recoveryPlan.team,assignments:proposed.assignments,heuristicScore:proposed.score,gearSource:'ganyu-source-energy-weapon-recovery'},p:anchor.rotation})
+        }
+      }
+      if(drafts.length){
+        proposedTrials+=drafts.length
+        const existingGear=new Set(screen.filter(x=>rosterKey(x.row)===rosterKey(recoveryPlan.team)).map(x=>gearKey(x.row.assignments,x.row.members)))
+        for(const draft of drafts){
+          const id=gearKey(draft.row.assignments,draft.row.members)
+          if(!existingGear.has(id)){existingGear.add(id);gearCount++}
+          screen.push(draft)
+        }
+        const rescued=await track('screen',drafts,fan,x=>simCall(x,24),{screen:drafts.length})
+        prelim.push(...rescued)
+      }
+    }
+  }
+
+  // Exact Lyney source: replacing Fischl's physical Favonius bow by a damage
+  // bow can make an otherwise executable roster stall on mandatory Bursts.
+  // Recover only this failed roster, by a legal support-weapon swap and then
+  // an optional carry bow challenger. Never relax the source or energy gate.
+  if(executable&&!b.customRotation&&b.carry==='Lyney'){
+    const recoveryPlan=perTeam.find(x=>sameRoster(x.team.members,['Lyney','Durin','Fischl','Bennett']))
+    if(recoveryPlan&&!recoveryPlan.options.fixedWeapons?.Fischl&&!prelim.some(r=>rosterKey(r)===rosterKey(recoveryPlan.team)&&r.simulation?.supported)){
+      const exact='source-wPkrNGTz7BnF', attempts=prelim.filter(r=>rosterKey(r)===rosterKey(recoveryPlan.team)&&r.rotation?.id===exact)
+      const seen=new Set(attempts.map(r=>gearKey(r.assignments,r.members))), drafts=[],draftCap=24
+      const add=(assignments,anchor)=>{
+        if(drafts.length>=draftCap||!usesTravelerSignature(assignments)||checkAssignment(assignments,anchor.members).length)return
+        const id=gearKey(assignments,anchor.members)
+        if(seen.has(id))return
+        seen.add(id);drafts.push({row:{...recoveryPlan.team,assignments,heuristicScore:anchor.heuristicScore,gearSource:'lyney-source-fischl-fav-recovery'},p:anchor.rotation})
+      }
+      for(const anchor of attempts){
+        if(drafts.length>=draftCap)break
+        const occupied=new Set(anchor.members.map(k=>String(anchor.assignments[k].weaponId)))
+        const favInventory={...gearInventory,weapons:[...indexOwnedPhysicalItems(gearInventory.weapons,'weapon')].filter(([id,w])=>occupied.has(id)||w.key==='FavoniusWarbow').map(([id,w])=>({...w,id}))}
+        const neighbors=proposeSupportWeaponNeighbors(favInventory,anchor.members,anchor.assignments,{weaponTypes:sim.knownWeaponTypes,characterWeaponTypes:sim.knownCharacterWeaponTypes,utilitySupports:['Fischl'],onlyMember:'Fischl',limit:3,respectLocks:recoveryPlan.options.respectLocks,allowBorrow:recoveryPlan.options.allowBorrow,protectedCharacters:recoveryPlan.options.protectedCharacters})
+        for(const v of neighbors){
+          if(v.assignments.Fischl.weapon.key!=='FavoniusWarbow')continue
+          add(v.assignments,anchor)
+          const changed={...anchor,assignments:v.assignments},now=new Set(anchor.members.map(k=>String(v.assignments[k].weaponId)))
+          const skyInventory={...gearInventory,weapons:[...indexOwnedPhysicalItems(gearInventory.weapons,'weapon')].filter(([id,w])=>now.has(id)||w.key==='SkywardHarp').map(([id,w])=>({...w,id}))}
+          const opts={options:{...recoveryPlan.options,weaponTypes:sim.knownWeaponTypes,characterWeaponTypes:sim.knownCharacterWeaponTypes},seen:new Set(),limit:3}
+          for(const p of [...proposeCarryWeaponDiversity(skyInventory,changed,'Lyney',opts),...proposeCarryWeaponDiversity(gearInventory,changed,'Lyney',opts)])add(p.assignments,anchor)
+        }
+      }
+      if(drafts.length){
+        proposedTrials+=drafts.length
+        const existingGear=new Set(screen.filter(x=>rosterKey(x.row)===rosterKey(recoveryPlan.team)).map(x=>gearKey(x.row.assignments,x.row.members)))
+        for(const draft of drafts){const id=gearKey(draft.row.assignments,draft.row.members);if(!existingGear.has(id)){existingGear.add(id);gearCount++}screen.push(draft)}
+        const rescued=await track('screen',drafts,fan,x=>simCall(x,24),{screen:drafts.length})
+        prelim.push(...rescued)
+      }
+    }
+  }
+
   // If this exact source-backed C6 Diona roster failed all ordinary screens,
   // preserve that failure and try the real owned Fav + ER-sands crossing.
   // One additive call, no changed rotation or relaxed mandatory Q.
@@ -657,6 +850,66 @@ export async function runSearch(raw, deps={}) {
       }
     }
   }
+  // Independently recover an exact curated source only when every ordinary
+  // screen of that source on this roster failed a mandatory Burst for an
+  // established energy reason. Other (possibly Q-optional/generated)
+  // profiles remain untouched and cannot conceal this missing source.
+  let requiredBurstRecoveryScreened=0,requiredBurstRecoveryRosters=0,requiredBurstRecoveryAudits=0
+  const requiredBurstRecoveryFinals=[]
+  if(executable&&!b.customRotation){
+    const max=b.mode==='gear'?4:12, auditMax=b.mode==='gear'?8:12
+    for(const plan of perTeam){
+      if(requiredBurstRecoveryScreened>=max)break
+      deps.signal?.throwIfAborted()
+      const k=rosterKey(plan.team),groups=new Map()
+      for(const row of prelim.filter(r=>rosterKey(r)===k&&r.rotation?.kind==='curated')){
+        const p=profileKey(row.rotation);if(!groups.has(p))groups.set(p,[]);groups.get(p).push(row)
+      }
+      let tried=false
+      for(let failed of groups.values()){
+        if(requiredBurstRecoveryScreened>=max||failed.some(r=>r.simulation?.supported))continue
+        const toAudit=failed.filter(auditRequiredBurstRecovery)
+        if(toAudit.length>auditMax-requiredBurstRecoveryAudits)continue
+        if(toAudit.length){
+          const replacements=new Map()
+          for(const row of toAudit){
+            const checked=await simCall({row,p:row.rotation},24,undefined,true)
+            requiredBurstRecoveryAudits++;replacements.set(row,checked)
+          }
+          failed=failed.map(r=>replacements.get(r)??r)
+        }
+        const rescue=proposeRequiredBurstRecovery(gearInventory,plan.team,failed,searchGearPrepared,{options:plan.options,limit:Math.min(4,max-requiredBurstRecoveryScreened)})
+        if(!rescue.length)continue
+        const measuredRecovery=[]
+        for(const entry of rescue){
+          if(!usesTravelerSignature(entry.row.assignments))continue
+          const key=gearKey(entry.row.assignments,entry.row.members),profile=profileKey(entry.p)
+          const sameGear=screen.filter(x=>rosterKey(x.row)===k&&gearKey(x.row.assignments,x.row.members)===key)
+          if(sameGear.some(x=>profileKey(x.p)===profile))continue
+          if(!sameGear.length&&!plan.builds.some(x=>gearKey(x.assignments,plan.team.members)===key))++gearCount
+          ++proposedTrials;screen.push(entry);progress('screen',screen.length-1,screen.length)
+          const checked=await simCall(entry,24);prelim.push(checked);measuredRecovery.push(checked)
+          requiredBurstRecoveryScreened++;tried=true
+          progress('screen',screen.length,screen.length)
+        }
+        const ready=measuredRecovery.filter(r=>meanScore(r)>=0)
+        const main=ready.sort((a,b)=>rawScore(b)-rawScore(a)||meanScore(b)-meanScore(a))[0]
+        if(main)requiredBurstRecoveryFinals.push(main)
+      }
+      if(tried)requiredBurstRecoveryRosters++
+    }
+  }
+  const sourceRoundLimits=new Map()
+  for(const row of prelim){
+    const key=rosterKey(row), old=sourceRoundLimits.get(key)??{all:true,max:0}
+    if(row.simulation?.reasonCode==='source-round-limit'&&Number.isInteger(row.simulation.maxSupportedRounds))
+      old.max=Math.max(old.max,row.simulation.maxSupportedRounds)
+    else old.all=false
+    sourceRoundLimits.set(key,old)
+  }
+  const roundLimitedOnly=new Map([...sourceRoundLimits].filter(([,v])=>v.all&&v.max>0).map(([k,v])=>[k,v.max]))
+  if([...sourceRoundLimits.values()].some(v=>v.max>0))
+    warnings.push('Некоторые исходные ротации рассчитаны на меньшее число кругов и пропущены.')
   const requiredBurstMissing=new Set(prelim.filter(x=>x.simulation?.reasonCode==='required-burst-missing').map(rosterKey))
   const baseGood=prelim.filter(x=>score(x)>=0).sort(sortRows)
   const otherGood=prelim.filter(x=>otherScore(x)>=0).sort(alternateOrder)
@@ -1087,7 +1340,61 @@ export async function runSearch(raw, deps={}) {
       progress('carryGear',++done,carryPlans.length)
     }
   }
+  // Independent bounded main-weapon probes: the preceding artifact lane pins
+  // every weapon. Reserve three real alternatives on leading exact loadouts,
+  // including off-list weapons with good base/secondary stats. Never replace
+  // any stock candidate or require a new rotation to obtain the comparison.
+  if(executable&&fixedSeed){
+    const byRoster=new Map(perTeam.map(x=>[rosterKey(x.team),x]))
+    const best=metric=>{
+      const rows=new Map()
+      for(const r of measured.filter(r=>metric(r)>=0).sort((a,b)=>metric(b)-metric(a)||b.heuristicScore-a.heuristicScore))
+        if(!rows.has(rosterKey(r)))rows.set(rosterKey(r),r)
+      return rows
+    }
+    const primary=best(score),secondary=best(otherScore)
+    const focus=[...new Set([...primary.values()].slice(0,CARRY_DIVERSITY_FOCUS).flatMap((r,i)=>[r,[...secondary.values()][i]]).concat([...secondary.values()].slice(0,CARRY_DIVERSITY_FOCUS)))].filter(Boolean)
+    const known=new Set([...measured,...carryPool.map(x=>x.row)].filter(x=>x?.rotation).map(signature))
+    const max=b.mode==='gear'?6:12
+    let probes=0
+    for(const anchor of focus){
+      if(probes>=max)break
+      const prior=byRoster.get(rosterKey(anchor));if(!prior)continue
+      const seen=new Set(measured.filter(r=>rosterKey(r)===rosterKey(anchor)&&profileKey(r.rotation)===profileKey(anchor.rotation)&&
+        r.members.slice(1).every(k=>gearKey(r.assignments,[k])===gearKey(anchor.assignments,[k]))).map(r=>gearKey(r.assignments,[b.carry])))
+      const variants=proposeCarryWeaponDiversity(gearInventory,anchor,b.carry,{options:{...prior.options,weaponTypes:sim.knownWeaponTypes,characterWeaponTypes:sim.knownCharacterWeaponTypes},seen,limit:Math.min(3,max-probes)})
+      for(const proposed of variants){
+        if(!usesTravelerSignature(proposed.assignments))continue
+        const row={...prior.team,assignments:proposed.assignments,heuristicScore:proposed.score,gearSource:proposed.gearSource,rotation:anchor.rotation}
+        const key=signature(row);if(known.has(key)||carryPairs.has(key))continue
+        known.add(key);carryPairs.set(key,{anchor,primary:primary.get(rosterKey(row)),secondary:secondary.get(rosterKey(row))})
+        carryPool.push({row,p:anchor.rotation});probes++
+      }
+    }
+  }
   const carryMeasured=carryPool.length?await track('carryCheck',carryPool,fan,x=>simCall(x,24),{carryCheck:carryPool.length}):[]
+  let carryPairProposed=0
+  // Keep a measured higher-damage carry weapon when a single mandatory
+  // support Q is demonstrably energy-limited. Try only legal paired gear.
+  if(executable&&fixedSeed){
+    const byRoster=new Map(perTeam.map(x=>[rosterKey(x.team),x]))
+    const paired=[],known=new Set([...measured,...carryMeasured].filter(x=>x.rotation).map(signature))
+    const cap=b.mode==='gear'?6:12
+    for(const failed of carryMeasured){
+      if(paired.length>=cap)break
+      const prior=byRoster.get(rosterKey(failed)),ref=carryPairs.get(signature(failed))
+      if(!prior||!ref)continue
+      const variants=proposeCarryWeaponPairRecovery(gearInventory,failed,{options:{...prior.options,weaponTypes:sim.knownWeaponTypes,characterWeaponTypes:sim.knownCharacterWeaponTypes},limit:Math.min(2,cap-paired.length)})
+      for(const v of variants){
+        if(!usesTravelerSignature(v.assignments))continue
+        const row={...failed,simulation:undefined,assignments:v.assignments,heuristicScore:v.score,gearSource:v.gearSource}
+        const key=signature(row);if(known.has(key))continue
+        known.add(key);carryPairs.set(key,ref);paired.push({row,p:failed.rotation})
+      }
+    }
+    carryPairProposed=paired.length
+    if(paired.length)carryMeasured.push(...await track('carryCheck',paired,fan,x=>simCall(x,24),{carryCheck:paired.length}))
+  }
   const carryFinals=[]
   for(const row of carryMeasured){
     if(roleMean(row)<0||row.simulation.iterations!==24||row.simulation.seed!==fixedSeed)continue
@@ -1102,7 +1409,7 @@ export async function runSearch(raw, deps={}) {
   }
   const finalKeys=new Set()
   const supportErFulls=prelim.filter(r=>supportErComparisons.size&&meanScore(r)>=0&&supportErComparisons.has(signature(r)))
-  const originalConfirmation=[...finalists,...citlaliFulls,...supportErFulls,...rvFinalists,...supportFinal,...otherFinal,...weaponAnchors,...weaponFinal,...bookRefs,...bookFinal.filter(row=>roleMean(row)>=0),...giftRefs,...giftFinal,...layoutFinals,...flinsFinals,...deepwoodTieFinals,...carryFinals,...inactiveFinals]
+  const originalConfirmation=[...finalists,...requiredBurstRecoveryFinals,...citlaliFulls,...supportErFulls,...rvFinalists,...supportFinal,...otherFinal,...weaponAnchors,...weaponFinal,...bookRefs,...bookFinal.filter(row=>roleMean(row)>=0),...giftRefs,...giftFinal,...layoutFinals,...flinsFinals,...deepwoodTieFinals,...carryFinals,...inactiveFinals]
   const pairedFavControls=originalConfirmation.map(row=>favoniusControls.get(signature(row))).filter(Boolean)
   const confirmationList=[...originalConfirmation,...pairedFavControls].filter(row=>{
     if(!usesTravelerSignature(row.assignments))return false
@@ -1137,6 +1444,69 @@ export async function runSearch(raw, deps={}) {
     })
     confirmed.push(...recovered.flat())
   }
+  // This verified source has an energy-sensitive mandatory-Burst cadence.
+  // The tested Sacrificial Sword Albedo pair and high ER can recover it. A wider owned sword pool can
+  // otherwise crowd out the legal low-rarity carry/particle support pair.
+  // Only recover this exact authored profile; preserve full 96-trial proof.
+  if(executable&&!b.customRotation&&b.carry==='Chiori'){
+    const sourceId='source-mJTKggHtDndC'
+    const entry=perTeam.find(x=>sameRoster(x.team.members,['Chiori','Gorou','Zhongli','Albedo']))
+    if(entry&&!confirmed.some(r=>rosterKey(r)===rosterKey(entry.team)&&meanScore(r)>=0)){
+      const members=entry.team.members
+      const weapon=(c,key)=>[...indexOwnedPhysicalItems(gearInventory.weapons,'weapon')]
+        .filter(([,w])=>w.key===key&&!weaponDataIssue(w)&&!(b.respectLocks&&w.lock&&w.location!==c)&&
+          !(w.location&&w.location!==c&&(entry.options.allowBorrow===false||entry.options.protectedCharacters?.includes(w.location))))
+        .sort((a,z)=>z[1].refinement-a[1].refinement||z[1].level-a[1].level)[0]?.[0]
+      const carry=weapon('Chiori','HarbingerOfDawn'), support=weapon('Albedo','SacrificialSword')
+      const profile=sim.availableRotations(b.inventory,null,members).find(p=>p.id===sourceId)
+      if(carry&&support&&profile&&(!entry.options.fixedWeapons?.Chiori||String(entry.options.fixedWeapons.Chiori)===String(carry))&&
+          (!entry.options.fixedWeapons?.Albedo||String(entry.options.fixedWeapons.Albedo)===String(support))){
+        const profiles=Object.fromEntries(members.map(c=>[c,{weights:{enerRech_:4},mainStats:{sands:['enerRech_']}}]))
+        const drafts=searchGearPrepared(gearInventory,members,{...entry.options,roles:{Chiori:'main',Gorou:'support',Zhongli:'support',Albedo:'sub'},
+          seedLayouts:false,beamWidth:32,limit:3,maxBuilds:3,teamBuilds:3,profiles,
+          fixedWeapons:{...entry.options.fixedWeapons,Chiori:carry,Albedo:support}}).builds
+        for(const draft of drafts){
+          if(checkAssignment(draft.assignments,members).length||!usesTravelerSignature(draft.assignments))continue
+          const row={...entry.team,assignments:draft.assignments,heuristicScore:draft.score,gearSource:'chiori-source-geo-particle-recovery',rotation:profile}
+          const sig=signature(row)
+          if(finalKeys.has(sig))continue
+          finalKeys.add(sig)
+          const measured=await full(row)
+          confirmed.push(measured)
+          if(meanScore(measured)>=0)break
+        }
+      }
+    }
+  }
+  // Dedicated C6 Chiori source: do not expose its on-field rotation at C0–C5.
+  // If ordinary gear fails, try up to three real ER-sands drafts with the
+  // owned signature, preserving the exact source actions and native proof.
+  if(executable&&!b.customRotation&&b.carry==='Chiori'){
+    const entry=perTeam.find(x=>sameRoster(x.team.members,['Chiori','Durin','Xilonen','Nicole']))
+    if(entry&&!confirmed.some(r=>rosterKey(r)===rosterKey(entry.team)&&meanScore(r)>=0)){
+      const members=entry.team.members
+      const profile=sim.availableRotations(b.inventory,null,members).find(p=>p.id==='source-wFFBCQR8hQnG')
+      const owned=[...indexOwnedPhysicalItems(gearInventory.weapons,'weapon')]
+        .filter(([,w])=>w.key==='UrakuMisugiri'&&!weaponDataIssue(w)&&!(b.respectLocks&&w.lock&&w.location!=='Chiori')&&
+          !(w.location&&w.location!=='Chiori'&&(entry.options.allowBorrow===false||entry.options.protectedCharacters?.includes(w.location))))
+        .sort((a,z)=>z[1].refinement-a[1].refinement||z[1].level-a[1].level)[0]?.[0]
+      if(profile&&owned&&(!entry.options.fixedWeapons?.Chiori||String(entry.options.fixedWeapons.Chiori)===String(owned))){
+        const profiles=Object.fromEntries(members.map(c=>[c,{weights:{enerRech_:4},mainStats:{sands:['enerRech_']}}]))
+        const drafts=searchGearPrepared(gearInventory,members,{...entry.options,roles:{Chiori:'main',Durin:'sub',Xilonen:'support',Nicole:'support'},
+          seedLayouts:false,beamWidth:32,limit:3,maxBuilds:3,teamBuilds:3,profiles,fixedWeapons:{...entry.options.fixedWeapons,Chiori:owned}}).builds
+        for(const draft of drafts){
+          if(checkAssignment(draft.assignments,members).length||!usesTravelerSignature(draft.assignments))continue
+          const row={...entry.team,assignments:draft.assignments,heuristicScore:draft.score,gearSource:'chiori-c6-source-signature-er-recovery',rotation:profile}
+          const sig=signature(row)
+          if(finalKeys.has(sig))continue
+          finalKeys.add(sig)
+          const measured=await full(row)
+          confirmed.push(measured)
+          if(meanScore(measured)>=0)break
+        }
+      }
+    }
+  }
   // Paired exact Flins variants on the displayed peak winner's physical gear.
   if(b.carry==='Flins'){
     const winner=confirmed.filter(row=>score(row)>=0&&row.members.length===4&&['Columbina','Fischl','Sucrose'].every(k=>row.members.includes(k))).sort(sortRows)[0]
@@ -1144,6 +1514,36 @@ export async function runSearch(raw, deps={}) {
       const profiles=sim.availableRotations(b.inventory,winner.assignments,winner.members)
       const missing=profiles.filter(p=>flinsCompareIds.includes(p.id)&&!confirmed.some(row=>sameGear(row,winner)&&rosterKey(row)===rosterKey(winner)&&row.rotation?.id===p.id&&meanScore(row)>=0))
       if(missing.length)confirmed.push(...await track('confirmRetry',missing,fan,p=>simCall({row:winner,p},96)))
+    }
+  }
+  // Exact authored Itto double-Hydro source, with its existing mandatory
+  // burst cadence unchanged. An owned ER weapon and ER sands can rescue
+  // an otherwise unrankable roster on a low-progression real inventory.
+  if(executable&&!b.customRotation&&b.carry==='AratakiItto'){
+    const entry=perTeam.find(x=>sameRoster(x.team.members,['AratakiItto','Xilonen','Furina','Xingqiu']))
+    if(entry&&!confirmed.some(r=>rosterKey(r)===rosterKey(entry.team)&&meanScore(r)>=0)){
+      const members=entry.team.members
+      const weapon=(c,key)=>[...indexOwnedPhysicalItems(gearInventory.weapons,'weapon')]
+        .filter(([,w])=>w.key===key&&!weaponDataIssue(w)&&!(b.respectLocks&&w.lock&&w.location!==c)&&
+          !(w.location&&w.location!==c&&(entry.options.allowBorrow===false||entry.options.protectedCharacters?.includes(w.location))))
+        .sort((a,z)=>z[1].refinement-a[1].refinement||z[1].level-a[1].level)[0]?.[0]
+      const fixed={AratakiItto:weapon('AratakiItto','SkywardPride'),Xilonen:weapon('Xilonen','FavoniusSword'),Xingqiu:weapon('Xingqiu','SacrificialSword')}
+      const profile=sim.availableRotations(b.inventory,null,members).find(p=>p.id==='source-qa26-itto-xilo-furina-xq')
+      if(profile&&Object.entries(fixed).every(([c,id])=>id&&(!entry.options.fixedWeapons?.[c]||String(entry.options.fixedWeapons[c])===String(id)))){
+        const profiles=Object.fromEntries(members.map(c=>[c,{weights:{enerRech_:2.5},mainStats:{sands:['enerRech_']}}]))
+        const drafts=searchGearPrepared(gearInventory,members,{...entry.options,roles:{AratakiItto:'main',Xilonen:'support',Furina:'sub',Xingqiu:'sub'},
+          seedLayouts:false,beamWidth:32,limit:3,maxBuilds:3,teamBuilds:3,profiles,fixedWeapons:{...entry.options.fixedWeapons,...fixed}}).builds
+        for(const draft of drafts){
+          if(checkAssignment(draft.assignments,members).length||!usesTravelerSignature(draft.assignments))continue
+          const row={...entry.team,assignments:draft.assignments,heuristicScore:draft.score,gearSource:'itto-double-hydro-source-er-recovery',rotation:profile}
+          const sig=signature(row)
+          if(finalKeys.has(sig))continue
+          finalKeys.add(sig)
+          const measured=await full(row)
+          confirmed.push(measured)
+          if(meanScore(measured)>=0)break
+        }
+      }
     }
   }
   // Independent verification budget: original candidates and finalizations are unchanged.
@@ -1183,7 +1583,7 @@ export async function runSearch(raw, deps={}) {
     const profilesFor=anchor=>{
       const profiles=sim.availableRotations(b.inventory,anchor.assignments,anchor.members)
       const typed=b.customRotation&&sameRoster(b.customRotation.members,anchor.members)
-        ?customProfile(b.customRotation,profiles.find(p=>p.id===b.customRotation.baseId),b.carry):null
+        ?customProfile(b.customRotation,findCustomBase(b.customRotation,profiles),b.carry):null
       return typed?[typed,...profiles]:profiles
     }
     const plan=planFinalRotationSweep({confirmed:anchors,screened:sweepScreenHistory,profilesFor,mean:roleMean,peak:rolePeak,eligible,context:sweepContext,additionalAnchors:extraAnchors,excludeGear:sweptGear})
@@ -1251,7 +1651,12 @@ export async function runSearch(raw, deps={}) {
             row=await optional(bare(entry.screen,entry.screen.rotation),entry.screen.rotation,96)
             finished.set(entry.key,row);finalRotationSweep.confirmAttempts++
             const item=ledgers.get(entry.key)
-            if(sweepEvidence(row,96,sweepContext)&&eligible(row)&&roleMean(row)>=0){
+            // A role can legitimately change between the 24-run screen and
+            // the 96-run confirmation. Keep complete evidence for either lane;
+            // the primary ranking still checks roleMean/rolePeak, while the
+            // independently processed secondary tab can now reuse this proof.
+            const qualifiedRole=roleMean(row)>=0||secondaryEvidence(row,96,sweepContext,b.carry)
+            if(sweepEvidence(row,96,sweepContext)&&eligible(row)&&qualifiedRole){
               item.confirmation='confirmed';added.push(row);finalRotationSweep.confirmed++
             }else{
               item.confirmation='failed';item.confirmationReason=row.simulation?.reasonCode??'confirmation-rejected'
@@ -1291,7 +1696,14 @@ export async function runSearch(raw, deps={}) {
     byRoster.get(k).push(row)
   }
   const rotationAlternatives=(winner,rows)=>{
-    const others=rows.filter(row=>row!==winner)
+    // Late sweeps pool evidence from both roles and failed measurements.
+    // A card's alternatives belong to its ranked role, never to a different
+    // damage leader or an unconfirmed score.
+    const others=rows.filter(row=>row!==winner&&meanScore(row)>=0&&role(row)===role(winner)&&
+      row.simulation.iterations===winner.simulation.iterations&&row.simulation.seed===winner.simulation.seed&&
+      row.simulation.rounds===winner.simulation.rounds&&row.simulation.targetLevel===winner.simulation.targetLevel&&
+      row.simulation.targetResistance===winner.simulation.targetResistance&&
+      (!strictFinalEvidence||sweepEvidence(row,96,sweepContext)))
     const best=new Map()
     for(const row of others.filter(x=>sameGear(winner,x)))
       if(row.rotation.id!==winner.rotation.id&&!best.has(row.rotation.id))best.set(row.rotation.id,row)
@@ -1410,6 +1822,13 @@ export async function runSearch(raw, deps={}) {
   for(const other of onePerRoster([...confirmed,...playing].filter(x=>otherScore(x)>=0&&citlaliCanRank(x)).sort(alternateOrder))){
     addVerified(findDeepwoodTiePeer(other,confirmed,96)??other,
       otherMetric==='average'?'Лидер по среднему DPS':'Лидер по пиковому DPS',otherMetric)
+  }
+  // Expose the recovered source even if a less restrictive generated
+  // rotation scored higher. This is a fully measured alternate, not a second
+  // winner or a replacement for the selected objective.
+  for(const row of confirmed.filter(x=>x.gearSource==='required-burst-er-recovery'&&strictFinalEvidence&&
+      x.simulation?.iterations===96&&x.simulation.roundProof?.complete&&roleMean(x)>=0&&citlaliCanRank(x))){
+    addVerified(row,'Проверенный вариант: ВЭ для обязательных ульт',score(row)>=0?b.objective:'average')
   }
   addVerified([...confirmed,...playing].filter(x=>x.gearSource==='mona-noblesse'&&score(x)>=0).sort(sortRows)[0],
     'Проверенный вариант: Мона в 4× Знати',b.objective)
@@ -1563,7 +1982,8 @@ export async function runSearch(raw, deps={}) {
     results.sort(sortRows)
   }
   // Independent other-carry lane: no displacement of primary finalists.
-  const secondaryConfirmed=[]
+  const secondaryConfirmed=[],secondaryMainProofs=[]
+  let secondaryMainPromoted=0
   const secondarySweep={screened:0,confirmAttempts:0,resourceBlocked:0,loadouts:0,profiles:0,enumerationErrors:0}
   if(executable&&fixedSeed&&strictFinalEvidence&&typeof sim.availableRotations==='function'){
     const om=r=>secondaryEvidence(r,r?.simulation?.iterations,sweepContext,b.carry)?meanScore(r):-1
@@ -1590,6 +2010,7 @@ export async function runSearch(raw, deps={}) {
               r=await optional({...row,simulation:undefined},row.rotation,96)
               attempted.set(key,r)
               if(secondaryEvidence(r,96,sweepContext,b.carry))added.push(r)
+              else if(sweepEvidence(r,96,sweepContext)&&roleMean(r)>=0)secondaryMainProofs.push(r)
             }
             if((i===0?om(r):op(r))>=0||r.simulation?.reasonCode==='secondary-resource-blocked')break
           }
@@ -1602,7 +2023,7 @@ export async function runSearch(raw, deps={}) {
     const eligible=r=>!!r&&usesTravelerSignature(r.assignments)&&(r.rotation?.kind==='custom'||!protectedCitlali.has(rosterKey(r))||(r.simulation?.burstCasts?.Citlali??0)>=b.rounds-.001)
     const profilesFor=r=>{
       const ps=sim.availableRotations(b.inventory,r.assignments,r.members)
-      const typed=b.customRotation&&sameRoster(b.customRotation.members,r.members)?customProfile(b.customRotation,ps.find(p=>p.id===b.customRotation.baseId),b.carry):null
+      const typed=b.customRotation&&sameRoster(b.customRotation.members,r.members)?customProfile(b.customRotation,findCustomBase(b.customRotation,ps),b.carry):null
       return typed?[typed,...ps]:ps
     }
     const allConfirmed=[...confirmed,...secondaryConfirmed]
@@ -1611,7 +2032,7 @@ export async function runSearch(raw, deps={}) {
     if(plan.requests.length){
       const screens=await track('finalRotationScreen',plan.requests,fan,e=>optional({...e.anchor,simulation:undefined,rotation:e.p},e.p,24))
       secondarySweep.screened+=screens.length
-      screens.forEach((r,i)=>{plan.requests[i].screen=r})
+      screens.forEach((r,i)=>{plan.requests[i].screen=r;sweepScreenHistory.push(r)})
     }
     const groups=plan.groups.map(g=>finalConfirmQueues(g,{mean:om,peak:op,eligible,context:sweepContext})).filter(q=>q.some(a=>a.length))
     if(groups.length){
@@ -1623,6 +2044,7 @@ export async function runSearch(raw, deps={}) {
               secondarySweep.confirmAttempts++
               const r=await optional({...e.screen,simulation:undefined},e.p,96);done.set(e.key,r)
               if(secondaryEvidence(r,96,sweepContext,b.carry)&&eligible(r))added.push(r)
+              else if(sweepEvidence(r,96,sweepContext)&&roleMean(r)>=0&&usesTravelerSignature(r.assignments))secondaryMainProofs.push(r)
             }
             const r=done.get(e.key)
             if(eligible(r)&&(i===0?om(r):op(r))>=0||r.simulation?.reasonCode==='secondary-resource-blocked')break
@@ -1632,11 +2054,113 @@ export async function runSearch(raw, deps={}) {
       })
       secondaryConfirmed.push(...batches.flat())
     }
+    // The exact Kazuha source is a narrow late rescue only when neither role
+    // has any complete ranked result on ordinary gear. A 24-trial success
+    // followed by failed mandatory-Q finals must not prevent this reserve.
+    // Existing primary/secondary scores and ordinary screening are unchanged.
+    for(const {team,builds,options,kazuhaSourceAnchors} of perTeam.filter(x=>x.kazuhaSourceAnchors?.length)){
+      const key=rosterKey(team)
+      const prior=[...confirmed,...secondaryConfirmed,...secondaryMainProofs,...results,...additions]
+      if(prior.some(r=>rosterKey(r)===key&&sweepEvidence(r,96,sweepContext)&&(roleMean(r)>=0||secondaryEvidence(r,96,sweepContext,b.carry))))continue
+      // Prefer the support layout from a measured source screen that later
+      // failed 96 trials. Its support stats are evidenced, even though its
+      // carry did not sustain Q. Stock drafts remain bounded fallbacks.
+      const measuredAnchors=[...prelim,...sweepScreenHistory].filter(r=>rosterKey(r)===key&&
+        sweepEvidence(r,24,sweepContext)&&(r.rotation?.id===kazuhaSourceEnergyId||r.rotation?.id===kazuhaSourceEnergyId+'-support-q-ready'))
+        .sort((a,b)=>meanScore(b)-meanScore(a)).map(r=>({assignments:r.assignments,score:r.heuristicScore}))
+      const kazuhaSourceDrafts=proposeKazuhaSourceEnergy(gearInventory,team.members,searchGearPrepared,{options,anchors:[...measuredAnchors,...kazuhaSourceAnchors]})
+      const tried=new Set([...sweepScreenHistory,...prelim].map(r=>signature(r)))
+      const asks=[]
+      for(const draft of kazuhaSourceDrafts){
+        if(!usesTravelerSignature(draft.assignments))continue
+        const row={...team,assignments:draft.assignments,heuristicScore:draft.score,gearSource:draft.gearSource}
+        const ps=sim.availableRotations(b.inventory,draft.assignments,team.members).filter(p=>
+          (p.id===kazuhaSourceEnergyId||p.id===kazuhaSourceEnergyId+'-support-q-ready')&&p.requiredBursts?.KaedeharaKazuha===1)
+        let added=false
+        for(const p of ps){
+          const id=signature({...row,rotation:p})
+          if(tried.has(id))continue
+          tried.add(id);asks.push({row,p});added=true
+        }
+        if(added&&!builds.some(x=>gearKey(x.assignments,team.members)===gearKey(draft.assignments,team.members)))gearCount++
+      }
+      const screens=await track('finalRotationScreen',asks,1,x=>optional(x.row,x.p,24))
+      secondarySweep.screened+=screens.length
+      sweepScreenHistory.push(...screens)
+      const viable=screens.filter(r=>sweepEvidence(r,24,sweepContext)&&(roleMean(r)>=0||secondaryEvidence(r,24,sweepContext,b.carry)))
+      // At most two exact source variants on three physical gear drafts.
+      // Confirm every viable trial so the intended role cannot compete
+      // against unconfirmed numerics, and retain whichever role wins.
+      const full=await track('finalRotationConfirm',viable,1,r=>optional({...r,simulation:undefined},r.rotation,96))
+      secondarySweep.confirmAttempts+=full.length
+      for(const r of full){
+        if(secondaryEvidence(r,96,sweepContext,b.carry))secondaryConfirmed.push(r)
+        else if(sweepEvidence(r,96,sweepContext)&&roleMean(r)>=0)secondaryMainProofs.push(r)
+      }
+    }
+  }
+  // The final sample can change the damage leader in either direction.
+  // A verified primary result discovered by the secondary lane is not
+  // secondary evidence, but it must not be discarded.
+  if(secondaryMainProofs.length){
+    const seen=new Set(confirmed.map(resultSignature))
+    const promoted=secondaryMainProofs.filter(r=>{
+      const id=resultSignature(r)
+      if(seen.has(id))return false
+      seen.add(id);return true
+    })
+    secondaryMainPromoted=promoted.length
+    confirmed.push(...promoted)
+    const before=finalRotationSweep.loadouts
+    const extra=await runFinalSweep([...confirmed,...secondaryConfirmed],promoted)
+    finalRotationSweep.lateLoadouts+=finalRotationSweep.loadouts-before
+    confirmed.push(...extra)
+    secondaryConfirmed.push(...extra.filter(r=>secondaryEvidence(r,96,sweepContext,b.carry)))
+    const changed=new Set([...promoted,...extra].filter(r=>roleMean(r)>=0).map(rosterKey))
+    for(const row of [...promoted,...extra]){
+      if(score(row)>=0&&citlaliMeltNeedsQ(b.inventory,row.members)&&citlaliTwice(row))citlaliProtected.add(rosterKey(row))
+    }
+    for(const row of [...promoted,...extra]){
+      if(roleMean(row)<0||!citlaliCanRank(row))continue
+      countCarry(row)
+      const key=gearRowKey(row)
+      if(!confirmedByGear.has(key))confirmedByGear.set(key,[])
+      confirmedByGear.get(key).push(row)
+    }
+    for(const key of changed){
+      const ranked=[...confirmed,...playing,...results,...additions].filter(r=>rosterKey(r)===key&&citlaliCanRank(r))
+      const first=ranked.filter(r=>score(r)>=0).sort(sortRows)[0]
+      const leader=first?(findDeepwoodTiePeer(first,ranked,96)??first):null
+      if(leader){
+        const id=resultSignature(leader),pi=playing.findIndex(r=>rosterKey(r)===key)
+        const ri=results.findIndex(r=>rosterKey(r)===key)
+        const prior=ri>=0?results[ri]:pi>=0?playing[pi]:null
+        const old=prior&&roleMean(prior)>=0?prior:null
+        const clean={...(old&&resultSignature(old)===id?old:leader)}
+        if(!old||resultSignature(old)!==id){
+          for(const k of ['comparison','simplerRotation','offSetUpgrade','metricLeaders','specialLabel','displayObjective','supportLayoutComparison'])delete clean[k]
+        }
+        const card={...clean,carryBuildsTested:measuredCarry.get(key)?.size??0,alternatives:rotationAlternatives(leader,ranked)}
+        if(pi>=0)playing[pi]=card;else playing.push(card)
+        if(results!==playing){if(ri>=0)results[ri]=card;else results.push(card)}
+        verifiedRoster.add(key);noScore.delete(key)
+        for(let i=additions.length-1;i>=0;i--)if(resultSignature(additions[i])===id||rosterKey(additions[i])===key&&!citlaliCanRank(additions[i]))additions.splice(i,1)
+        signatures.add(id)
+        if(old&&resultSignature(old)!==id&&citlaliCanRank(old)&&!additions.some(r=>resultSignature(r)===resultSignature(old)))additions.push({...old,specialLabel:'Проверенный вариант ротации',displayObjective:b.objective})
+      }
+      const alt=ranked.filter(r=>otherScore(r)>=0&&citlaliCanRank(r)).sort(alternateOrder)[0]
+      addVerified(alt,otherMetric==='average'?'Лидер по среднему DPS':'Лидер по пиковому DPS',otherMetric)
+    }
+    playing.sort(sortRows)
+    if(results!==playing){results.sort(sortRows);if(b.limit!==null)results.splice(b.limit)}
   }
   const secondaryCitlaliProtected=new Set(secondaryConfirmed.filter(r=>secondaryEvidence(r,96,sweepContext,b.carry)&&citlaliMeltNeedsQ(b.inventory,r.members)&&citlaliTwice(r)).map(rosterKey))
   const secondaryEligible=r=>citlaliCanRank(r)&&(r.rotation?.kind==='custom'||!secondaryCitlaliProtected.has(rosterKey(r))||citlaliTwice(r))
   const otherCarryResults=secondaryRows(secondaryConfirmed,{carry:b.carry,context:sweepContext,mean:meanScore,peak:peakScore,objective:b.objective,eligible:secondaryEligible,alternatives:rotationAlternatives,limit:b.limit})
-  const otherRoster=new Set(otherCarryResults.map(rosterKey))
+  // Coverage counts unique confirmed rosters across both tabs, independent
+  // of the presentation limit or the number of alternate builds per roster.
+  const otherRoster=new Set(secondaryConfirmed.filter(r=>secondaryEvidence(r,96,sweepContext,b.carry)&&secondaryEligible(r)).map(rosterKey))
+  const verifiedAnyRole=new Set([...verifiedRoster,...otherRoster,...additions.filter(r=>roleMean(r)>=0).map(rosterKey)])
   for(let i=results.length-1;i>=0;i--)if(role(results[i])!=='main'&&otherRoster.has(rosterKey(results[i])))results.splice(i,1)
   if(!playing.length&&otherCarryResults.length)warnings.push('Выбранный герой не лидирует по личному урону. Подтверждённые отряды доступны во второй вкладке.')
   else if(!playing.length&&offRoleRoster.size)warnings.push('В проверенных ротациях другой герой наносит больше урона, чем выбранный ДД.')
@@ -1666,31 +2190,52 @@ export async function runSearch(raw, deps={}) {
     if(sim?.reasonCode!=='required-burst-missing')e.all=false
     else if(row.members.includes(sim.requiredBurstActor))e.actors.add(sim.requiredBurstActor)
   }
+  // Separate diagnostics: never create a normal roster, score, finalist or
+  // comparison from an authored source whose ally constellations are unmet.
+  const conditional=await conditionalSupportSearch({
+    b,gearInventory,searchGear:searchGearPrepared,sim,executable,fixedSeed,strictFinalEvidence,
+    signal:deps.signal,progress:(done,total)=>progress('conditional',done,total),
+    gearOptions:(members,group)=>{
+      const existing=perTeam.find(x=>sameRoster(x.team.members,members))?.options
+      if(existing)return existing
+      const profile=furinaC6PlungeGear(b.inventory,members)??furinaCandaceStudyGear(b.inventory,members)??budgetCoreDpsGear(b.carry)??additionalMainDpsGear(b.carry)??expandedPersonalGear(members)
+      return {roles:group.roles??{},respectLocks:b.respectLocks,
+        weaponTypes:RV_PROBE_CARRIES.includes(b.carry)?b.weaponTypes:{...b.weaponTypes,...sim.knownWeaponTypes},
+        characterWeaponTypes:sim.knownCharacterWeaponTypes,borrow:true,
+        ...(signatureId?{fixedWeapons:{[b.carry]:signatureId}}:{}),
+        ...(b.carry==='Mona'?{profiles:{Mona:monaMainGear(members)}}:b.carry==='Columbina'?{profiles:{Columbina:columbinaMainGear(members)}}:profile?{profiles:{[b.carry]:profile}}:{})}
+    },
+  })
   return {
-    results,additionalResults:additions,otherCarryResults,warnings:uniq(warnings),
+    results,additionalResults:additions,otherCarryResults,conditionalResults:conditional.rows,warnings:uniq(warnings),
     unavailableRosters:[
       ...noProfile.map(x=>({members:x.members,reason:'no-rotation'})),
       ...noGear.map(x=>({members:x.members,reason:'no-legal-gear'})),
       ...perTeam.filter(x=>runnableWithGear.has(rosterKey(x.team))&&!verifiedRoster.has(rosterKey(x.team))&&!otherRoster.has(rosterKey(x.team))).map(x=>{
         const key=rosterKey(x.team), why=!executable?'engine-unavailable':
+          roundLimitedOnly.has(key)?'source-round-limit':
           !screenedByRoster.has(key)?'screen-failed':
           b.objective==='peak'&&confirmed.some(row=>rosterKey(row)===key&&roleMean(row)>=0)?'no-peak':
           offRoleRoster.has(key)?'carry-not-primary':missingRoleEvidence.has(key)?'carry-evidence-unavailable':'confirmation-failed'
         const finalBurst=why==='confirmation-failed'?finalBurstFailures.get(key):null
         const burstInfo=finalBurst?.all?{requiredBurstMissing:true,requiredBurstStage:'confirmation',requiredBurstActors:[...finalBurst.actors]}:
           why==='screen-failed'&&requiredBurstMissing.has(key)?{requiredBurstMissing:true}:{}
-        return {members:x.team.members,reason:why,...burstInfo}
+        return {members:x.team.members,reason:why,...burstInfo,...(why==='source-round-limit'?{maxSupportedRounds:roundLimitedOnly.get(key)}:{})}
       }),
     ],
-    meta:{rounds:b.rounds,objective:b.objective,artifactLevelFilter:b.artifactLevelFilter,
+    meta:{...conditional.meta,rounds:b.rounds,objective:b.objective,artifactLevelFilter:b.artifactLevelFilter,
       ...(ENGINE_TRAVELERS.includes(b.carry)?{travelerTraining:{constellation:6,baseTalents:[9,9,9],unlockedElements:7,
-        storyRewards:['sumeru','skirk','true-moon'],signatureWeapon:travelerSignature?{key:travelerSignature[1].key,refinement:5,level:travelerSignature[1].level}:null}}:{}),searchContext:{mode:b.mode,locked:b.locked,excluded:b.excluded},deep:true,allEligibleTeams:true,finalistRuns:confirmed.length+sparseConfirmed+finalRotationSweep.confirmFailed+secondarySweep.confirmAttempts,customIncluded:!!b.customRotation,customSimulated:confirmed.filter(x=>x.rotation.kind==='custom'&&score(x)>=0).length,targetMaxTeams:null,teamCandidates:roster.teams.length,teamsChecked:roster.teams.length,
-      gearCandidates:gearCount+rvPool.length+supportPool.length+weaponPool.length+giftPool.length+carryPool.length+inactivePool.length+sparseScreened,
+        storyRewards:['sumeru','skirk','true-moon'],signatureWeapon:travelerSignature?{key:travelerSignature[1].key,refinement:5,level:travelerSignature[1].level}:null}}:{}),searchContext:{mode:b.mode,locked:b.locked,excluded:b.excluded},deep:true,allEligibleTeams:true,finalistRuns:confirmed.length+sparseConfirmed+finalRotationSweep.confirmFailed+secondarySweep.confirmAttempts-secondaryMainPromoted,customIncluded:!!b.customRotation,customSimulated:confirmed.filter(x=>x.rotation.kind==='custom'&&score(x)>=0).length,targetMaxTeams:null,teamCandidates:roster.teams.length,teamsChecked:roster.teams.length,
+      gearCandidates:gearCount+rvPool.length+supportPool.length+weaponPool.length+giftPool.length+carryPool.length+carryPairProposed+inactivePool.length+sparseScreened,
       screened:screen.length+rvMeasured.length+supportMeasured.length+weaponMeasured.length+giftMeasured.length+carryMeasured.length+inactiveMeasured.length+sparseScreened+finalRotationSweep.screened+secondarySweep.screened,rvCalibration,
       finalRotationSweep,otherCarrySweep:secondarySweep,roleTabsVersion:1,
-      carryDiversityRosters:new Set(carryPool.map(x=>rosterKey(x.row))).size,carryDiversityProposed:carryPool.length,
-      carryDiversityScreened:carryMeasured.length,carryDiversityConfirmed:confirmed.filter(x=>x.gearSource==='carry-diversity'&&roleMean(x)>=0).length,
+      carryDiversityRosters:new Set(carryPool.filter(x=>x.row.gearSource==='carry-diversity').map(x=>rosterKey(x.row))).size,carryDiversityProposed:carryPool.filter(x=>x.row.gearSource==='carry-diversity').length,
+      carryDiversityScreened:carryMeasured.filter(x=>x.gearSource==='carry-diversity').length,carryDiversityConfirmed:confirmed.filter(x=>x.gearSource==='carry-diversity'&&roleMean(x)>=0).length,
+      carryWeaponProposed:carryPool.filter(x=>x.row.gearSource==='carry-weapon-diversity').length,carryWeaponScreened:carryMeasured.filter(x=>x.gearSource==='carry-weapon-diversity').length,
+      carryWeaponConfirmed:confirmed.filter(x=>x.gearSource==='carry-weapon-diversity'&&roleMean(x)>=0).length,
+      carryPairProposed,carryPairScreened:carryMeasured.filter(x=>x.gearSource==='carry-weapon-pair-recovery').length,carryPairConfirmed:confirmed.filter(x=>x.gearSource==='carry-weapon-pair-recovery'&&roleMean(x)>=0).length,
       carryDiversityMinimum:CARRY_DIVERSITY_MIN,carryDiversityFocus:CARRY_DIVERSITY_FOCUS,
+      requiredBurstRecoveryScreened,requiredBurstRecoveryRosters,requiredBurstRecoveryAudits,requiredBurstRecoveryConfirmed:confirmed.filter(x=>x.gearSource==='required-burst-er-recovery'&&roleMean(x)>=0).length,
       neferYelanFavErScreened,
       neferYelanFavErSuccessful:prelim.filter(x=>x.gearSource==='nefer-yelan-fav-er-recovery'&&roleMean(x)>=0).length,
       neferYelanFavErConfirmed:confirmed.filter(x=>x.gearSource==='nefer-yelan-fav-er-recovery'&&roleMean(x)>=0).length,
@@ -1700,14 +2245,14 @@ export async function runSearch(raw, deps={}) {
       supportWeaponScreened:weaponMeasured.length+sparseScreened,supportWeaponConfirmed:confirmed.filter(x=>['support-weapon-neighbor','mona-support-book-neighbor'].includes(x.gearSource)&&meanScore(x)>=0).length+sparseQualified,
       ...(sparseScreened?{sparseWeaponScreened:sparseScreened,sparseWeaponFinals:sparseConfirmed}:{}),
       mainDpsRequired:true,otherCarryRosters:otherRoster.size,offRoleRosters:[...offRoleRoster].filter(x=>!verifiedRoster.has(x)).length,unknownRoleRosters:[...missingRoleEvidence].filter(x=>!verifiedRoster.has(x)).length,
-      rvProposed:rvPool.length,rvSimulated:rvMeasured.filter(x=>score(x)>=0).length,rvRosterCap:16,verified:playing.length,approximate:true,
+      rvProposed:rvPool.length,rvSimulated:rvMeasured.filter(x=>score(x)>=0).length,rvRosterCap:16,verified:verifiedAnyRole.size,primaryVerified:playing.length,approximate:true,
       freezable:b.freezable,targetLevel:b.targetLevel,targetResistance:b.targetResistance,seed:fixedSeed??null,nativeRoundProof:strictFinalEvidence,generatedScreened:screen.filter(x=>x.p.kind==='generated').length,
       curatedScreened:screen.filter(x=>x.p.kind==='curated'||Boolean(x.p.sourceProfile)).length,
       composedScreened:screen.filter(x=>composed(x.p)).length,
       rostersSimulated:screenedByRoster.size,rostersScreened:new Set(screen.map(x=>rosterKey(x.row))).size,
-      rostersConfirmed:playing.length,rostersConfirmedAttempted:new Set(confirmed.map(rosterKey)).size,
+      rostersConfirmed:verifiedAnyRole.size,rostersConfirmedAttempted:new Set(confirmed.map(rosterKey)).size,
       teamsWithoutRunnableRotation:noProfile.length,teamsWithoutLegalGear:noGear.length,
-      rostersWithoutResult:roster.teams.length-playing.length,rostersWithoutDps:roster.teams.length-playing.length,rostersSkippedBudget:0,
+      rostersWithoutResult:roster.teams.length-verifiedAnyRole.size,rostersWithoutDps:roster.teams.length-verifiedAnyRole.size,rostersSkippedBudget:0,
       perRosterScreen,proposedTrials:proposedTrials+finalRotationSweep.screened+secondarySweep.screened,note:'Лучшие из проверенных вариантов. Все совместимые составы просмотрены; не все перестановки экипировки.'}
 
   }

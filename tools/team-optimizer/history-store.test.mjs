@@ -175,3 +175,102 @@ test('current build strict primary history rejects missing role evidence; legacy
  const b=roleRow('main');delete b[2].otherCarryResults;delete b[2].meta.roleTabsVersion
  await assert.rejects(()=>store.put(B,snapshot(B,[b])),{status:400})
 })
+
+// Conditional authored diagnostics are never ranked, even when the engine
+// measured the actual roster. Only the nested native proof is score-bearing.
+function conditionalRow({failed=false,score=31000}={}){
+ const a=roleRow('main'),out=a[2],source=out.results[0]
+ out.results=[]
+ const unmet=[{character:names[1],current:1,required:4}],required={[names[1]]:4}
+ const diagnostic=failed?{supported:false,reasonCode:'native-round-proof-incomplete',reason:'No complete proof',roundProof:{complete:false}}:
+  {...source.simulation,dps:score}
+ out.conditionalResults=[{
+  members:names.slice(),assignments:Object.fromEntries(names.map((name,i)=>[name,{weaponId:'w'+i,artifactIds:Array.from({length:5},(_,j)=>'a'+i+'_'+j)}])),
+  rotation:{id:'source-conditional-example',kind:'curated',members:names.slice(),body:'example',source:'https://keqingmains.com/',conditional:true,intendedSourceValid:false,unmetConstellations:structuredClone(unmet),requiredConstellations:structuredClone(required)},
+  conditional:true,intendedSourceValid:false,unmetConstellations:structuredClone(unmet),requiredConstellations:structuredClone(required),
+  simulation:{supported:false,conditional:true,intendedSourceValid:false,unmetConstellations:structuredClone(unmet),requiredConstellations:structuredClone(required),reasonCode:'conditional-source-unmet',diagnostic}
+ }]
+ return a
+}
+test('conditional-only measured history remains isolated, persists native proof, and exact key updates',async t=>{
+ const {store}=await fixture(t)
+ const a=conditionalRow();await store.put(A,snapshot(A,[a]))
+ const reopened=await store.read(A),out=reopened.rows[0][2]
+ assert.deepEqual(out.results,[]);assert.deepEqual(out.additionalResults,[]);assert.deepEqual(out.otherCarryResults,[])
+ assert.equal(out.conditionalResults[0].simulation.supported,false)
+ assert.equal(out.conditionalResults[0].simulation.diagnostic.roundProof.qualifiedTrials,96)
+ assert.equal(out.conditionalResults[0].simulation.dps,undefined)
+ await store.put(A,snapshot(A,[conditionalRow({score:44000})]))
+ assert.equal((await store.read(A)).rows[0][2].conditionalResults[0].simulation.diagnostic.dps,44000)
+})
+test('failed conditional diagnostics can accompany measured rows but cannot create measured history alone',async t=>{
+ const {store}=await fixture(t)
+ const fail=conditionalRow({failed:true})
+ await assert.rejects(()=>store.put(A,snapshot(A,[fail])),{status:400})
+ fail[2].results=roleRow('main')[2].results
+ await store.put(A,snapshot(A,[fail]))
+ assert.equal(score(await store.read(A)),35000)
+ assert.equal((await store.read(A)).rows[0][2].conditionalResults[0].simulation.diagnostic.supported,false)
+ const mixed=conditionalRow();const noGear=conditionalRow({failed:true})[2].conditionalResults[0];noGear.assignments={};mixed[2].conditionalResults.push(noGear)
+ await store.put(B,snapshot(B,[mixed]))
+ assert.equal((await store.read(B)).rows[0][2].conditionalResults.length,2)
+})
+test('conditional history rejects forged outer score, invalid requirement/gear/source or mismatched proof',async t=>{
+ const {store}=await fixture(t)
+ await store.put(A,snapshot(A,[conditionalRow()]))
+ const before=await store.read(A)
+ const changes=[
+  r=>r.simulation.supported=true,
+  r=>r.simulation.dps=99999,
+  r=>r.simulation.cumulativePeak={dps:9e9},
+  r=>r.conditional=false,
+  r=>r.intendedSourceValid=true,
+  r=>r.simulation.conditional=false,
+  r=>r.simulation.reasonCode='other',
+  r=>r.unmetConstellations[0].character=names[0],
+  r=>{r.unmetConstellations[0].character=names[0];r.simulation.unmetConstellations[0].character=names[0]},
+  r=>{r.unmetConstellations[0].current=4;r.simulation.unmetConstellations[0].current=4},
+  r=>{r.unmetConstellations[0].required=7;r.simulation.unmetConstellations[0].required=7},
+  r=>{r.unmetConstellations.push(r.unmetConstellations[0]);r.simulation.unmetConstellations.push(r.simulation.unmetConstellations[0])},
+  r=>r.rotation.kind='generated',
+  r=>r.rotation.conditional=false,
+  r=>r.rotation.intendedSourceValid=true,
+  r=>r.rotation.unmetConstellations=[],
+  r=>r.rotation.requiredConstellations={},
+  r=>r.simulation.requiredConstellations={},
+  r=>r.requiredConstellations[names[1]]=3,
+  r=>r.rotation.members=[names[1],names[0],names[2],names[3]],
+  r=>r.assignments[names[1]].weaponId=r.assignments[names[0]].weaponId,
+  r=>r.assignments[names[1]].artifactIds[0]=r.assignments[names[0]].artifactIds[0],
+  r=>r.simulation.diagnostic.roundProof.complete=false,
+  r=>r.simulation.diagnostic.targetLevel=99,
+  r=>r.simulation.diagnostic.rounds=3,
+  r=>r.simulation.diagnostic.method='estimate',
+  r=>r.rankedCarryRole='other',
+  r=>r.metricLeaders={average:roleRow('main')[2].results[0]},
+ ]
+ for(const change of changes){const a=conditionalRow();change(a[2].conditionalResults[0]);await assert.rejects(()=>store.put(A,snapshot(A,[a])),{status:400})}
+ assert.deepEqual(await store.read(A),before)
+ const many=conditionalRow();many[2].conditionalResults=Array.from({length:11},()=>structuredClone(many[2].conditionalResults[0]))
+ await assert.rejects(()=>store.put(A,snapshot(A,[many])),{status:400})
+ const legacy=conditionalRow();legacy[0]=build;legacy[2].meta.nativeRoundProof=false
+ await assert.rejects(()=>store.put(A,snapshot(A,[legacy])),{status:400})
+})
+test('blocked diagnostics cannot be promoted to ranked result or hidden in alternate measured variants',async t=>{
+ const {store}=await fixture(t)
+ for(const bucket of ['results','additionalResults','otherCarryResults']){
+  const a=roleRow(bucket==='otherCarryResults'?'other':'main')
+  const r=a[2][bucket][0]??structuredClone(a[2].results[0])
+  r.conditional=true;r.intendedSourceValid=false;r.unmetConstellations=[{character:names[1],current:1,required:4}]
+  a[2][bucket]=[r]
+  await assert.rejects(()=>store.put(A,snapshot(A,[a])),{status:400})
+ }
+ for(const flag of [{conditional:true},{intendedSourceValid:false},{unmetConstellations:[]}]){
+  const a=roleRow('main');a[2].results[0].rotation=flag;await assert.rejects(()=>store.put(A,snapshot(A,[a])),{status:400})
+ }
+ const a=roleRow('main');a[2].results[0].simulation.diagnostic=conditionalRow()[2].conditionalResults[0].simulation.diagnostic
+ await assert.rejects(()=>store.put(A,snapshot(A,[a])),{status:400})
+ const b=roleRow('main'),s=structuredClone(b[2].results[0].simulation);s.conditional=true;s.intendedSourceValid=false
+ b[2].results[0].simplerRotation={simulation:s}
+ await assert.rejects(()=>store.put(A,snapshot(A,[b])),{status:400})
+})

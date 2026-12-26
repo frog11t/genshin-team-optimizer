@@ -5,7 +5,8 @@ import {withRequiredBurstCadence,withAuditedBurstCadence} from './required-burst
 import {terminalSettlementFrames,withVerifiedTerminalSettlement} from './terminal-settlement.mjs'
 import {citlaliMeltRotations} from './citlali-melt-energy.mjs'
 import {indexGoodCharacters,travelerTrainingRow} from './good-character-identity.mjs'
-import {artifactDataIssue,weaponDataIssue} from './gear-inventory-validation.mjs'
+import {indexOwnedPhysicalItems} from './physical-inventory-index.mjs'
+import {artifactDataIssue,weaponDataIssue,isPlayStationExclusiveWeapon} from './gear-inventory-validation.mjs'
 import {budgetCoreDpsRotations} from './budget-core-dps.mjs'
 import {budgetEnergyProfiles} from './budget-energy-profiles.mjs'
 import { createSimulationMemo, getPreparedIndex, getPreparedArtifactStats } from './request-simulation-memo.mjs'
@@ -27,7 +28,7 @@ import {columbinaCarryRotations} from './columbina-carry-profiles.mjs'
 import {expandedPersonalRotations} from './expanded-personal-packs.mjs'
 import {withSourcedReadyFallback} from './sourced-ready-fallback.mjs'
 import {generatedProfiles} from './rotation-generator.mjs'
-import {builtinRotations} from './dps-registry.mjs'
+import {builtinRotations,conditionalBuiltinRotations} from './dps-registry.mjs'
 import {meanCumulativePeak} from './dps-peak.mjs'
 import {MAX_SUBSTAT_ROLL} from './rv-prior.mjs'
 import {ENGINE_BASE_REVISION, ENGINE_ACTORS, ENGINE_CHARACTER_WEAPONS as CTYPE, ENGINE_TRAVELERS, supportedEngineRoster, resolveEngineActors} from './engine-catalog.mjs'
@@ -97,20 +98,11 @@ const slotMains={flower:['hp'],plume:['atk'],sands:['hp_','atk_','def_','eleMas'
 const fail = msg => { throw Error(msg) }
 const int=(n,min,max,label)=>{if(!Number.isInteger(n)||n<min||n>max)fail('Некорректное поле: '+label);return n}
 const key=(v,label)=>{if(typeof v!=='string'||!/^[A-Za-z][A-Za-z0-9]{0,99}$/.test(v))fail('Некорректный ключ: '+label);return v}
-const keyed=(items,kind)=>{
-  if (!Array.isArray(items)) fail('Нет списка '+kind)
-  const result=new Map(), explicit=new Set(items.filter(x=>x?.id!=null&&x.id!=='').map(x=>String(x.id)))
-  items.forEach((x,i)=>{
-    if (!x||typeof x!=='object') return
-    let id=x.id!=null&&x.id!==''?String(x.id):null
-    if(id===null){id=kind+'@'+i;while(explicit.has(id)||result.has(id))id+='@'}
-    if(result.has(id)) fail('Неоднозначный ID в инвентаре: '+id)
-    result.set(id,x)
-  })
-  return result
-}
 const cap=(r,label,isChar)=>{
-  let n=int(r.level,1,isChar?100:90,label+' level'),a=caps[int(r.ascension,0,6,label+' ascension')]
+  let n=int(r.level,1,isChar?100:90,label+' level')
+  const phase=int(r.ascension,0,6,label+' ascension')
+  let a=caps[phase]
+  if(phase>0&&n<caps[phase-1])fail('Уровень ниже заявленной фазы возвышения: '+label)
   // Level cap talents are not ascensions: 95+/100 are possible past 90.
   if (isChar&&a===90&&n>90)a=n>95?100:95
   if(n>a)fail('Уровень выше заявленной фазы возвышения: '+label)
@@ -159,7 +151,32 @@ export function hasRunnableRotation(inventory,members) {
   return supportedEngineRoster(members)&&availableRotations(inventory,null,members).length>0
 }
 
-export function buildSimConfig({inventory,simMemo,loadout,profileId,fixedProfile,members:roster,rounds=2,iterations=80,freezable=true,targetLevel=100,targetResistance=0.1,rollProbe}={}){
+// Only an exact source re-resolved from the current inventory may enter this
+// diagnostic lane. Never infer or increase a constellation to make it executable.
+function diagnosticSource(inventory,loadout,members,requested){
+ if(!requested||requested.conditional!==true||requested.intendedSourceValid!==false||
+    typeof requested.id!=='string')return null
+ const canonical=conditionalBuiltinRotations(inventory,members,loadout).find(p=>p.id===requested.id)
+ if(!canonical||canonical.body!==requested.body||canonical.source!==requested.source||
+    JSON.stringify(canonical.requiredConstellations)!==JSON.stringify(requested.requiredConstellations)||
+    JSON.stringify(canonical.unmetConstellations)!==JSON.stringify(requested.unmetConstellations))return null
+ const chars=indexGoodCharacters(inventory?.characters)
+ if(!canonical.unmetConstellations.length||canonical.unmetConstellations.some(({character,current,required})=>
+    character===members[0]||!members.includes(character)||ENGINE_TRAVELERS.includes(character)||
+    !Number.isInteger(current)||current<0||current>6||chars.get(character)?.constellation!==current||
+    !Number.isInteger(required)||required<=current||required>6))return null
+ return withVerifiedTerminalSettlement(withAuditedBurstCadence(canonical))
+}
+function blockedConditionalSource(inventory,loadout,members,requested){
+ if(!requested)return false
+ if(requested.conditional===true||requested.intendedSourceValid===false||Array.isArray(requested.unmetConstellations))return true
+ if(typeof requested.id!=='string'||!requested.id.startsWith('source-'))return false
+ return conditionalBuiltinRotations(inventory,members,loadout).some(p=>
+    p.id===requested.id||p.id===requested.baseId||requested.id.startsWith(p.id+'-'))
+}
+const conditionalRejected=()=>({supported:false,reasonCode:'conditional-source-untrusted',
+ reason:'Нет подтверждённой условной ротации с недостающим созвездием союзника.'})
+export function buildSimConfig({inventory,simMemo,loadout,profileId,fixedProfile,conditionalDiagnostic=false,members:roster,rounds=2,iterations=80,freezable=true,targetLevel=100,targetResistance=0.1,rollProbe}={}){
   try{
     int(rounds,2,12,'rounds (минимум 2)');int(iterations,1,2000,'iterations')
     int(targetLevel,1,120,'уровень цели')
@@ -173,12 +190,22 @@ export function buildSimConfig({inventory,simMemo,loadout,profileId,fixedProfile
     // fixedProfile is admitted only from this module's trusted server-owned shortlist,
     // never accepted by the HTTP input schema. In A/B runs, don't regenerate a
     // different sequence simply because the gear under test changes ER.
-    const profile=withAuditedBurstCadence(fixedProfile??availableRotations(inventory,assignment,members).find(p=>profileId===undefined||p.id===profileId))
+    const conditional=conditionalDiagnostic===true?diagnosticSource(inventory,assignment,members,fixedProfile):null
+    if(conditionalDiagnostic===true&&!conditional)return conditionalRejected()
+    if(conditionalDiagnostic!==true&&blockedConditionalSource(inventory,assignment,members,fixedProfile))
+      return {supported:false,reasonCode:'conditional-source-unmet',profileId:fixedProfile?.id,reason:'Ротация требует отсутствующего созвездия союзника; доступна только отдельная диагностика.'}
+    if(conditionalDiagnostic===true&&rollProbe!==undefined)return conditionalRejected()
+    const profile=conditional??withAuditedBurstCadence(fixedProfile??availableRotations(inventory,assignment,members).find(p=>profileId===undefined||p.id===profileId))
     if(!profile||profileId&&profile.id!==profileId||typeof profile.body!=='string'||!profile.body||
        !Array.isArray(profile.members)||profile.members[0]!==members[0]||profile.members.length!==members.length||
        new Set(profile.members).size!==members.length||!members.every(x=>profile.members.includes(x)))
       return {supported:false,reason:'Для этого состава/ротации нет проверенного профиля.'}
-    const art=getPreparedIndex(simMemo,inventory,'artifacts',()=>keyed(inventory?.artifacts,'artifact')),wp=getPreparedIndex(simMemo,inventory,'weapons',()=>keyed(inventory?.weapons,'weapon'))
+    // Structural source horizon: do not ask the simulator to prove an
+    // impossible repeated pattern, and do not misdiagnose it as low ER.
+    if(Number.isInteger(profile.maxRounds)&&rounds>profile.maxRounds)
+      return {supported:false,profileId:profile.id,reasonCode:'source-round-limit',maxSupportedRounds:profile.maxRounds,
+        reason:'Число кругов для этой исходной ротации ограничено: максимум '+profile.maxRounds+'.'}
+    const art=getPreparedIndex(simMemo,inventory,'artifacts',()=>indexOwnedPhysicalItems(inventory?.artifacts,'artifact')),wp=getPreparedIndex(simMemo,inventory,'weapons',()=>indexOwnedPhysicalItems(inventory?.weapons,'weapon'))
     // Experimental probes are internal; POST validation never accepts one.
     if(rollProbe!==undefined&&(!Object.hasOwn(ENGINE_ACTORS,rollProbe.character)||members[0]!==rollProbe.character||!Object.hasOwn(MAX_SUBSTAT_ROLL,rollProbe.key)))
       fail('Недопустимый контрольный ролл.')
@@ -201,12 +228,12 @@ export function buildSimConfig({inventory,simMemo,loadout,profileId,fixedProfile
       if(favoniusWeaponKeys.has(w.key))favoniusOwners.push([n,engineNames[i]])
       const aid=g.artifactIds??slots.map(sl=>g.artifacts?.[sl]?.id)
       if(!Array.isArray(aid)||aid.length!==5)fail('Нужны пять позиций артефактов: '+n)
-      const explicit=Array.isArray(g.artifactIds),partial=explicit&&aid.includes(null)
+      const explicit=Array.isArray(g.artifactIds)
       const owned=aid.flatMap((x,i)=>{
         if(x===null&&explicit)return []
         const id=String(x),item=art.get(id)
         if(!item||seenArts.has(id))fail('Нет артефакта или предмет уже занят: '+n)
-        if(partial&&item.slotKey!==slots[i])fail('Артефакт в неверном слоте: '+n)
+        if(item.slotKey!==slots[i])fail('Артефакт в неверном слоте: '+n)
         seenArts.add(id);return [item]
       })
       if(new Set(owned.map(a=>a.slotKey)).size!==owned.length || !owned.every(a=>slots.includes(a.slotKey)))fail('Некорректные слоты артефактов: '+n)
@@ -221,7 +248,7 @@ export function buildSimConfig({inventory,simMemo,loadout,profileId,fixedProfile
       const isTravelerSword=isTraveler&&w.key==='ExaiphanesBlade'
       if(isTraveler)travelerTraining={character:n,constellation:6,baseTalents:[9,9,9],unlockedElements:7,storyRewards:['sumeru','skirk','true-moon'],weapon:{key:w.key,level:w.level,refinement:w.refinement}}
       lines.push(who+' char lvl='+cap(c,n,true)+' cons='+int(c.constellation,0,6,n+' cons')+' talent='+talents.join(',')+(isTraveler?travelerStoryParams:'')+';')
-      lines.push(who+' add weapon="'+key(w.key,'оружие').toLowerCase()+'" refine='+int(w.refinement,1,5,'refinement')+' lvl='+cap(w,w.key,false)+(isTravelerSword&&w.refinement>=2?' +params=[elements=7]':'')+';')
+      lines.push(who+' add weapon="'+key(w.key,'оружие').toLowerCase()+'" refine='+int(w.refinement,1,5,'refinement')+' lvl='+cap(w,w.key,false)+(isTravelerSword&&w.refinement>=2?' +params=[elements=7]':isPlayStationExclusiveWeapon(w.key)?' +params=[passive=0]':'')+';')
       for(const [k,v] of Object.entries(sets))if(v>=2)lines.push(who+' add set="'+k.toLowerCase()+'" count='+v+';')
       if(Object.keys(totals).length)lines.push(who+' add stats '+Object.entries(totals).map(([k,v])=>k+'='+v.toFixed(5)).join(' ')+';')
     }
@@ -384,12 +411,47 @@ export function requiredBurstEnsembleIssue(cfg,statistics,{strict=false}={}){
 }
 
 const LEGACY_ROUND_PROOF_ENGINE_REVISION=ENGINE_BASE_REVISION+'-paired-seed1-roundproof1-buffaudit1'
-export const NATIVE_ROUND_PROOF_ENGINE_REVISION=ENGINE_BASE_REVISION+'-paired-seed1-roundproof1-buffaudit2'
+export const NATIVE_ROUND_PROOF_ENGINE_REVISION=ENGINE_BASE_REVISION+'-paired-seed1-roundproof1-buffaudit4'
 export async function hasNativeRoundProof(executable){
   return (await engineRevision(executable))===NATIVE_ROUND_PROOF_ENGINE_REVISION
 }
 
-export async function simulateTeam({executable,timeoutMs=30000,audit=false,seed,signal,legacySafetyHorizon=false,requireNativeRoundProof=false,...args}={}){
+// Native cap exits non-zero before writing incomplete DPS or proof. Parse
+// only its exact diagnostic; never infer an energy cause from a timeout.
+export function optimizerFrameCapFailure(cfg,errorText){
+ const match=String(errorText??'').match(/optimizer frame cap reached at frame (\d+): incomplete rotation(?:, pending ([A-Za-z0-9_]+) ([A-Za-z0-9_]+)(; insufficient_energy have=[0-9]+(?:\.[0-9]+)? max=[0-9]+(?:\.[0-9]+)?)?)?/)
+ if(!match)return null
+ // Exact audited Klee source: guarded Q was explicitly skipped. This is a
+ // mandatory-cast marker, not a generic inference about energy/cooldown.
+ const marker=String(errorText??'').match(/optimizer frame cap reached at frame [0-9]+: incomplete rotation; cadence_marker=([A-Za-z0-9_]+)(?:\s|$)/)
+ if(cfg.profileId==='source-kqm-klee-fischl-furina-bennett'&&marker?.[1]==='Furina'&&cfg.requiredBursts?.Furina>0)
+   return requiredBurstMissed(cfg,'Furina','control-cadence-marker')
+ const i=cfg.engineNames?.indexOf(match[2])??-1
+ const who=i>=0?cfg.members?.[i]:null
+ if(who&&match[3]==='burst'&&cfg.requiredBursts?.[who]>0)return requiredBurstMissed(cfg,who,match[4]?'hidden-energy-wait':'control-cadence-marker')
+ return {supported:false,profileId:cfg.profileId,reasonCode:'optimizer-frame-cap',
+   reason:'Симуляция остановлена: не завершено полное окно ротации.'}
+}
+
+// Keep native execution private. Even a completed conditional source can
+// never become an ordinary supported candidate or enter the normal DPS rank.
+export async function simulateTeam(options={}){
+ if(options.conditionalDiagnostic!==true)return simulateNativeTeam(options)
+ let profile
+ try{
+   const assignment=options.loadout?.assignments??options.loadout
+   const members=options.members??Object.keys(assignment??{})
+   profile=diagnosticSource(options.inventory,assignment,members,options.fixedProfile)
+ }catch{return conditionalRejected()}
+ if(!profile)return conditionalRejected()
+ const diagnostic=await simulateNativeTeam({...options,fixedProfile:options.fixedProfile})
+ return {supported:false,conditional:true,intendedSourceValid:false,profileId:profile.id,
+   requiredConstellations:profile.requiredConstellations,unmetConstellations:profile.unmetConstellations,
+   reasonCode:'conditional-source-unmet',
+   reason:diagnostic.supported?'Источник требует отсутствующего созвездия союзника; результат только диагностический.':diagnostic.reason??'Не удалось выполнить условную ротацию на текущих созвездиях.',
+   ...(diagnostic.resourceBlocked?{resourceBlocked:true}:{}),diagnostic}
+}
+async function simulateNativeTeam({executable,timeoutMs=30000,audit=false,seed,signal,legacySafetyHorizon=false,requireNativeRoundProof=false,...args}={}){
   const cfg=buildSimConfig(args)
   if(!cfg.supported)return cfg
   if(!executable||typeof executable!=='string')return {supported:false,reason:'Не подключён совместимый локальный gcsim; числового DPS нет.'}
@@ -498,6 +560,7 @@ export async function simulateTeam({executable,timeoutMs=30000,audit=false,seed,
     return {supported:true,method:'gcsim',...(cfg.travelerTraining?{travelerTraining:cfg.travelerTraining}:{}),seed:seed??null,...(fixedTrace?{controlSampleSeed:controlSeed,controlSampleScope:'ensemble-first-trial'}:{}),sampleRoundSeconds,sampleBurstVariants,sampleRoundActions,...(detail?{detail}:{}),...(roundProof?{roundProof}:{}),targetLevel:cfg.targetLevel,targetResistance:cfg.targetResistance,tailWaitPolicy:cfg.tailWaitPolicy,profileId:cfg.profileId,rounds:cfg.rounds,iterations:cfg.iterations,dps:s.dps.mean,cumulativePeak:meanCumulativePeak(s.damage_buckets,s.duration.min),deviation:s.dps.sd,standardError:s.dps.sd/Math.sqrt(s.iterations),duration:s.duration.mean,damage:s.total_damage.mean,memberDps,burstCasts,burstCastsObserved,energy,modelWarnings:Object.keys(s.warnings??{}).filter(k=>s.warnings[k]),version:data.sim_version||null}
   }catch(e){
     if(pressure?.signal.aborted)return memoryBlocked()
+    const capped=optimizerFrameCapFailure(cfg,e.stderr||e.stdout||e.message);if(capped)return capped
     const why=e.killed?'Истекло время расчёта.':e.code==='ENOENT'?'Не найден совместимый локальный движок.':(e.stderr||e.stdout||e.message||'Ошибка движка').replaceAll(dir??'\0','<tmp>').slice(-480)
     return {supported:false,profileId:cfg.profileId,reason:'Симуляция недоступна: '+why}
   }finally{if(monitor)clearInterval(monitor);if(dir)await rm(dir,{recursive:true,force:true}).catch(()=>{})}

@@ -1,6 +1,7 @@
 import {artifactDataIssue,weaponDataIssue} from './gear-inventory-validation.mjs'
 import {weightedArtifactRv} from './rv-prior.mjs'
 import {gearMetadata,gearRoleProfile,weaponCatalogType,weaponPreviewScore} from './gear-profile-registry.mjs'
+import {ENGINE_CHARACTER_WEAPONS} from './engine-catalog.mjs'
 // Joint, bounded inventory-only search. Scores are shortlisting priorities, not DPS.
 // Fallback data projected from this fork's libs/gi/stats/src/allStat_gen.json (MIT).
 const weaponKinds = Object.create(null)
@@ -109,7 +110,7 @@ function role(char,team,good,o,weapons) {
  const generated=expanded?gearRoleProfile(char,{team,mode:explicit}):null
  const keep=prior&&(!expanded||char!==team[0]&&!explicit&&generated?.role!=='reaction')
  const base=keep?(expanded?{...generated,...prior,usefulKeys:Object.keys(prior.weights).filter(k=>['atk_','hp_','def_','critRate_','critDMG_','eleMas','enerRech_'].includes(k)&&prior.weights[k]>.05)}:prior):generated??{}
- let known=custom.weaponType??lookup(o.characterWeaponTypes,char)??base.weaponType??incl?.weaponType??charKinds[char.toLowerCase()]??(char.startsWith('Traveler')?'sword':undefined)
+ let known=custom.weaponType??lookup(o.characterWeaponTypes,char)??base.weaponType??incl?.weaponType??lookup(ENGINE_CHARACTER_WEAPONS,char)??charKinds[char.toLowerCase()]??(char.startsWith('Traveler')?'sword':undefined)
  // An equipped recognized item can identify an unknown character's class.
  if(!known){for(const w of weapons)if(w.location===char){known=lookup(o.weaponTypes,w.key)??w.weaponType??weaponCatalogType(w.key)??weaponKinds[w.key?.toLowerCase()]; if(known)break}}
  const norole=expanded?(!keep&&(!generated||generated.fallback)&&!custom.sets&&!custom.weights):!prior&&!custom.sets&&!custom.weights
@@ -483,6 +484,40 @@ export function searchGear(good,team,options={}){
   }else if(hasAll('Mavuika','Citlali','Xilonen','Bennett')){
    for(const [Citlali,Xilonen,Bennett] of [[ins,scroll,nob],[scroll,'ArchaicPetra',nob],[nob,scroll,ins]])layouts.push({Citlali,Xilonen,Bennett})
   }
+  // Reserve a single alternate energy package for source rosters whose
+  // default damage-weighted shortlist misses required Q cadence. Evaluate
+  // it in the native simulator like every other candidate; never fabricate
+  // ER or gear, override caller restrictions, or drop the normal shortlist.
+  const energySeeds=[]
+  let erProfiles=null
+  if(team[0]==='Varka'&&hasAll('Venti','Nicole','Bennett')){
+   // KQM Varka, Venti, Nicole, Bennett: repeat Q for this explicit route.
+   erProfiles={
+    Venti:{weights:{enerRech_:2.25,atk_:.65,critRate_:1.5,critDMG_:.9,eleMas:.1,anemo_dmg_:1.2},mainStats:{sands:['enerRech_'],goblet:['anemo_dmg_','atk_'],circlet:['critRate_','critDMG_']},sets:['ViridescentVenerer']},
+    Nicole:{weights:{enerRech_:2.2,atk_:1.25,critRate_:1.3,critDMG_:.3},mainStats:{sands:['enerRech_'],goblet:['atk_'],circlet:['atk_','critRate_']},sets:['CelestialGift']},
+    Bennett:{weights:{enerRech_:2,critRate_:1.5,hp_:.3,atk_:.3},mainStats:{sands:['enerRech_'],goblet:['hp_','atk_'],circlet:['critRate_','heal_','hp_']},sets:['NoblesseOblige']}
+   }
+  }else if(team[0]==='Varka'&&hasAll('Prune','Nicole','Bennett')){
+   // KQM Varka guide: Prune catches her particles after the 0.5s
+   // delay in this exact roster; reserve a high-ER variant.
+   erProfiles={
+    Prune:{sets:['ViridescentVenerer'],weights:{enerRech_:3,critRate_:2,atk_:.9,critDMG_:.3},mainStats:{sands:['enerRech_'],goblet:['atk_'],circlet:['critRate_']},weapons:['FavoniusCodex','PrototypeAmber']},
+    Nicole:{sets:['CelestialGift'],weights:{enerRech_:2.5,atk_:1.25,critRate_:1.7,critDMG_:.3},mainStats:{sands:['enerRech_'],goblet:['atk_'],circlet:['critRate_','atk_']},weapons:['FavoniusCodex','ReliquaryOfTruth']},
+    Bennett:{sets:['NoblesseOblige'],weights:{enerRech_:2,critRate_:1.6,hp_:.3},mainStats:{sands:['enerRech_'],circlet:['critRate_','hp_','heal_']},weapons:['FavoniusSword','SkywardBlade']}
+   }
+  }else if(team[0]==='Yelan'&&hasAll('Xianyun','Furina')&&(hasAll('Fischl')||hasAll('Xingqiu'))){
+   // KQM Xianyun needs much more ER as the sole Anemo. Favonius and
+   // ER sands are alternatives, not hard requirements for all builds.
+   erProfiles={
+    Xianyun:{sets:['NoblesseOblige','ViridescentVenerer','SongOfDaysPast'],weights:{atk_:1.35,enerRech_:2,critRate_:1.7,critDMG_:.2},mainStats:{sands:['enerRech_'],goblet:['atk_'],circlet:['critRate_','atk_']}},
+    Yelan:{sets:['EmblemOfSeveredFate'],weights:{hp_:1.5,enerRech_:1.9,critRate_:2,critDMG_:1,hydro_dmg_:1.4},mainStats:{sands:['enerRech_'],goblet:['hp_','hydro_dmg_'],circlet:['critRate_','critDMG_']}},
+    Furina:{sets:['GoldenTroupe'],weights:{enerRech_:1.8,hp_:1.15,critRate_:2,critDMG_:1,hydro_dmg_:1.2},mainStats:{sands:['enerRech_'],goblet:['hp_','hydro_dmg_'],circlet:['critRate_','critDMG_']}}
+   }
+  }
+  if(erProfiles&&!Object.keys(erProfiles).some(c=>lookup(options.profiles,c)||lookup(options.roleModes,c))){
+   const found=searchGear(good,team,{...options,_seeding:true,seedLayouts:false,maxBuilds:2,profiles:{...options.profiles,...erProfiles}})
+   for(const b of found.builds)energySeeds.push({...b,seed:'source burst-cadence energy package'})
+  }
   const seeds=[]
   for(const {sets,weaponKeys} of targeted){
    const found=searchGear(good,team,{...options,_seeding:true,_seedWeaponKeys:weaponKeys,maxBuilds:1,beamWidth:Math.min(o.beamWidth,10),requiredSets:sets})
@@ -524,7 +559,8 @@ export function searchGear(good,team,options={}){
    return seed
   }):seeds
   const unique=[],seen=new Set()
-  const candidates=neferPair?[...sampled,...alts,...builds]:targeted.length?[...seeds,...alts.slice(0,2),...builds,...alts.slice(2)]:[anchor,...seeds.slice(1,3),...alts.slice(0,2),...builds,...seeds.slice(3),...alts.slice(2)]
+  const ordinary=neferPair?[...sampled,...alts,...builds]:targeted.length?[...seeds,...alts.slice(0,2),...builds,...alts.slice(2)]:[anchor,...seeds.slice(1,3),...alts.slice(0,2),...builds,...seeds.slice(3),...alts.slice(2)]
+  const candidates=energySeeds.length&&o.maxBuilds>1?[ordinary[0],...energySeeds.slice(0,o.maxBuilds-1),...ordinary.slice(1)]:ordinary
   for(const b of candidates){
    if(!b)continue
    const id=JSON.stringify(team.map(c=>[b.assignments[c].weaponId,b.assignments[c].artifactIds]))

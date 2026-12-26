@@ -8,7 +8,7 @@
   const number = Array.from({length: 5}, (_, d) => new Intl.NumberFormat('ru-RU', {maximumFractionDigits:d}))
   const fmt = (n, d=0) => finite(n) ? number[d].format(n) : '—'
   const dict = {
-    insufficientenergy:'Нехватка энергии', insufficientstamina:'Нехватка выносливости', swapcd:'Откат смены героя', skillcd:'Откат навыка', dashcd:'Откат рывка', burstcd:'Откат взрыва стихии',
+    targetoverlap:'Перекрытие целей', insufficientenergy:'Нехватка энергии', insufficientstamina:'Нехватка выносливости', swapcd:'Откат смены героя', skillcd:'Откат навыка', dashcd:'Откат рывка', burstcd:'Откат взрыва стихии',
     weapon:'Оружие', artifact:'Артефакт', element:'Стихия', round:'Круг', roundend:'Конец круга', application:'Наложение стихии', particle:'Частица', addingenergy:'Получение энергии', drainingenergy:'Расход энергии', specialskill:'Особый навык', highplunge:'Высокая атака в падении', lowplunge:'Низкая атака в падении', walk:'Шаг',
     pyro:'Пиро', hydro:'Гидро', electro:'Электро', cryo:'Крио', geo:'Гео', dendro:'Дендро', anemo:'Анемо', physical:'Физический', none:'Без стихии',
     attack:'Обычная атака', charge:'Заряженная атака', charged:'Заряженная атака', skill:'Элементальный навык', burst:'Взрыв стихии', dash:'Рывок', swap:'Смена героя', jump:'Прыжок', plunge:'Атака в падении', aim:'Прицеливание', hit:'Попадание', heal:'Лечение', shield:'Щит', action:'Действие', reaction:'Реакция', energy:'Энергия', damage:'Урон',
@@ -51,6 +51,21 @@
     rootNode.append(opener)
     const ens=detail?.version===1 && detail?.ensemble?.scope==='ensemble' ? detail.ensemble : null
     if(ens&&Number.isSafeInteger(ens.iterations)&&ens.iterations>0) opener.append(tag('Прогонов: '+fmt(ens.iterations)))
+    // The native warning flags are ensemble diagnostics, not proof that a
+    // mandatory burst was missed. Show the actual flags even while collapsed.
+    const warningKeys=['target_overlap','insufficient_energy','insufficient_stamina','swap_cd','skill_cd','dash_cd','burst_cd']
+    const reportedWarnings=warningKeys.filter(k=>list(ens?.warnings).includes(k))
+    if(reportedWarnings.length){
+      const warnings=e('span','dd-warning-strip')
+      warnings.append(e('span','dd-warning-title','Предупреждения симулятора:'))
+      for(const key of reportedWarnings){
+        const badge=e('span','dd-warning-tag',friendly(key))
+        badge.title=key==='target_overlap'?'Цели перекрывались хотя бы в одном прогоне.':
+          'Среднее ожидание по этой причине не меньше 1 с за прогон; это не обязательно означает пропуск ульты.'
+        warnings.append(badge)
+      }
+      opener.append(warnings)
+    }
     let hydrated=false
     rootNode.addEventListener('toggle',()=>{
       if(!rootNode.open || hydrated)return
@@ -167,7 +182,24 @@
         icon.setAttribute('aria-hidden','true'); icon.append(e('span','',titleOf(c).slice(0,1)))
         const asset=typeof opts.portrait==='function' && c.key? opts.portrait(c.key):null
         if(typeof asset==='string'&&/^[A-Za-z0-9_][A-Za-z0-9_.-]+\.(png|webp|jpg)$/.test(asset)&&!asset.includes('..')){
-          const img=e('img');img.loading='lazy';img.decoding='async';img.alt='';img.src='./media/'+asset;img.addEventListener('error',()=>img.remove(),{once:true});icon.append(img)
+          const img=e('img');img.loading='lazy';img.decoding='async';img.alt=''
+          const url='./media/'+asset,retryDelays=[300,1000,3000,7000]
+          let retry=0,timer=null
+          img.addEventListener('load',()=>{
+            if(timer!==null){clearTimeout(timer);timer=null}
+            icon.classList.add('with-image')
+          })
+          img.addEventListener('error',()=>{
+            icon.classList.remove('with-image')
+            if(timer!==null)return
+            if(retry>=retryDelays.length){img.remove();return}
+            const delay=retryDelays[retry++]
+            timer=setTimeout(()=>{
+              timer=null
+              if(img.isConnected)img.src=url+'?icon-retry='+retry
+            },delay)
+          })
+          icon.append(img);img.src=url
         }
         const body=e('span','dd-charcopy');body.append(e('strong','',titleOf(c)));if(num(c.dps))body.append(e('small','',fmt(c.dps)+' DPS'))
         card.append(icon,body);cards.append(card)
