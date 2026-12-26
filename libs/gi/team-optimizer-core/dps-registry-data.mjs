@@ -1,3 +1,5 @@
+import {lowCoverageRows} from './sourced-low-coverage-20261226.mjs'
+import {crossCharacterRows,neferValeriyRows,lanYanRows} from './sourced-cross-character-20261226.mjs'
 import {ganyuShieldMeltRows} from './sourced-ganyu-shield-melt.mjs'
 import {linneaGeoTravelerRows} from './sourced-linnea-geotraveler.mjs'
 import {furinaCandaceStudyRows} from './sourced-furina-candace.mjs'
@@ -442,4 +444,8 @@ export const sourceRows = [
 {"id":"guide-klee-bennett-xiangling-furina","carry":"Klee","role":"main","members":["Klee","Bennett","Xiangling","Furina"],"active":"furina","body":"if .furina.skill.ready { furina skill; } if .furina.burst.ready { furina burst; } if .bennett.skill.ready { bennett skill; } if .bennett.burst.ready { bennett burst; } if .xiangling.burst.ready { xiangling burst; } if .xiangling.skill.ready { xiangling skill; } klee skill; if .klee.burst.ready { klee burst; } klee attack,charge; klee attack,charge; klee attack,charge; klee attack,charge; ","author":"KQM — адаптация","title":"Моно-Пиро: N1C","link":"https://keqingmains.com/klee/#Mono_Pyro","distance":2.4,"moves":[["Furina","E"],["Furina","Q"],["Bennett","E"],["Bennett","Q"],["Xiangling","Q"],["Xiangling","E"],["Klee","E"],["Klee","Q"],["Klee","N → C"],["Klee","N → C"],["Klee","N → C"],["Klee","N → C"]]},
 {"id":"neuv-readiness-RwDBQDFHPjD7","carry":"Neuvillette","role":"main","members":["Neuvillette","Columbina","KaedeharaKazuha","Fischl"],"active":"neuvillette","body":"neuvillette skill; columbina skill; if .columbina.burst.ready { columbina burst; } kaedeharakazuha skill,high_plunge; fischl attack,skill; if .kaedeharakazuha.burst.ready { kaedeharakazuha burst; } neuvillette charge,burst,skill,charge; kaedeharakazuha skill,high_plunge; fischl attack:2; if .fischl.burst.ready { fischl burst; } neuvillette charge:2; ","author":"сообщество KQM — адаптация","title":"Нёвиллет: ульты саппортов только при готовности","link":"https://db.kqm.gg/db/RwDBQDFHPjD7","distance":2.4,"settleFrames":173,"moves":[["Neuvillette","E"],["Columbina","E → Q, если готова"],["KaedeharaKazuha","E, удар в падении"],["Fischl","N1 → E"],["KaedeharaKazuha","Q при готовности"],["Neuvillette","C → Q → E → C"],["KaedeharaKazuha","E и удар в падении"],["Fischl","N2 → Q при готовности"],["Neuvillette","2 заряженных"]]},
 ...ganyuShieldMeltRows,
+...crossCharacterRows,
+...neferValeriyRows,
+...lanYanRows,
+...lowCoverageRows,
 ];

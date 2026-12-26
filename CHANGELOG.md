@@ -1,6 +1,7 @@
 # Changelog
 
 ## v0.1.4-beta
+- Added 49 source-backed rotations across 46 teams; expanded support for Durin, Albedo, and Lan Yan C6.
 - Fixed 39 groups of simulation bugs affecting buffs, reactions, energy and damage.
 - Two final regression sweeps passed (74,496 trials total).
 

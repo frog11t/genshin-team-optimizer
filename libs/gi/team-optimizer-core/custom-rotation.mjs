@@ -14,6 +14,7 @@ const extraParam=(name,action,actor)=>{
  if(name==='short_hold'&&action==='skill')return 1
  if((actor==='aratakiitto'||actor==='itto')&&name==='prestack'&&action==='burst')return 1
  if((actor==='aratakiitto'||actor==='itto')&&name==='travel'&&action==='skill')return 120
+ if(actor==='klee'&&name==='release'&&action==='skill')return 1
  if(actor==='chasca'&&name==='bullets'&&action==='aim')return 6
  if(actor==='kinich'&&name==='direction'&&action==='attack')return 1
  if(actor==='travelerhydro'&&name==='pickup_droplets'&&action==='dash')return 4

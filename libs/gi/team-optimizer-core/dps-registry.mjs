@@ -31,7 +31,7 @@ const eligibleProfile=(row,owned)=>!owned||(
 )
 for(const r of sourceRows){
  if(!own(r.carry)||!Array.isArray(r.members)||r.members.length!==4||new Set(r.members).size!==4||r.members[0]!==r.carry)continue;
- if(!Array.isArray(r.moves)||typeof r.body!=='string'||!r.body||!(r.link===furinaPlungeGuide||/^https:\/\/(?:db\.kqm\.gg|keqingmains\.com)\//.test(r.link)))continue;
+ if(!Array.isArray(r.moves)||typeof r.body!=='string'||!r.body||!(r.link===furinaPlungeGuide||r.link==="https://mobalytics.gg/genshin-impact/characters/valeriy-build-guide"||/^https:\/\/(?:db\.kqm\.gg|keqingmains\.com)\//.test(r.link)))continue;
  let rosters=byCarry.get(r.carry);if(!rosters)byCarry.set(r.carry,rosters=new Map())
  const key=rosterName(r.members)
  let list=rosters.get(key);if(!list)rosters.set(key,list=[])
