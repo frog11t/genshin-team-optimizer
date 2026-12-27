@@ -131,7 +131,10 @@ async function scoreFetch(url,opts={}){
  return res
 }
 async function searchWithJob(body,signal,g){
- const start=await scoreFetch('/api/team-optimizer/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal})
+ if(signal.aborted||g!==generation)throw new DOMException('Поиск отменён.','AbortError')
+ // The server may have created a job before the client reads its response.
+ // Keep the initial POST alive so a cancellation can revoke the returned ID.
+ const start=await scoreFetch('/api/team-optimizer/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
  if(!start.headers.get('content-type')?.includes('json'))throw Error('Локальный сервер прогресса не ответил.')
  let s=await start.json()
  if(!start.ok)throw Error(s.error||'Не удалось начать поиск.')
@@ -530,7 +533,7 @@ function createTeamTabResultCache({
     diagnostic:compactSim(r.simulation?.diagnostic)}})
   const finalRotationSweep=historySweepSummary(out.meta?.finalRotationSweep),conditionalHistory=Array.isArray(out.conditionalResults)?historyConditionalRows(out):[]
   return {results:out.results.map(pack),additionalResults:list(out.additionalResults).map(pack),...(Array.isArray(out.otherCarryResults)?{otherCarryResults:out.otherCarryResults.map(pack)}:{}),...(conditionalHistory.length?{conditionalResults:conditionalHistory.map(conditional)}:{}),
-   meta:{...pick(out.meta,['objective','rounds','targetLevel','targetResistance','freezable','teamCandidates','rostersConfirmed','searchContext','rvCalibration','nativeRoundProof','historyTopFive','roleTabsVersion']),
+   meta:{...pick(out.meta,['objective','rounds','targetLevel','targetResistance','freezable','teamCandidates','rostersConfirmed','searchContext','rvCalibration','nativeRoundProof','historyTopFive','roleTabsVersion','conditionalProfiles','conditionalComputed','conditionalScreened','conditionalConfirmAttempts','conditionalTruncated','conditionalUncomputed','historyConditionalOmitted']),
     ...(finalRotationSweep?{finalRotationSweep}:{}),historyCompact:true}}
  }
  function remember(id,out,objective,rawPins,{writeProject=true}={}){
@@ -556,9 +559,13 @@ function createTeamTabResultCache({
   // best averages. Retain the union once; each history view still displays five.
   const results=topFive(objective),otherCarryResults=[...topFive(objective,offGroups,offSeen),...topFive(other,offGroups,offSeen)],conditionalResults=Array.isArray(out.conditionalResults)?historyConditionalRows(out):[],first=results[0]??otherCarryResults[0]??conditionalResults[0]
   if(!first)return false
-  const {finalRotationSweep:liveSweep,...otherMeta}=out.meta??{}
+  const {finalRotationSweep:liveSweep,historyConditionalOmitted:previousOmitted,...otherMeta}=out.meta??{}
   const finalRotationSweep=historySweepSummary(liveSweep)
-  let cached={results,additionalResults:topFive(other),...(Array.isArray(out.otherCarryResults)?{otherCarryResults}:{}),...(conditionalResults.length?{conditionalResults}:{}),meta:{...otherMeta,...(finalRotationSweep?{finalRotationSweep}:{}),historyTopFive:true},warnings:out.warnings}
+  // Keep strict measured diagnostics only; tell restored views exactly how many
+  // visible conditional rows were not retained. Do not infer absent legacy counts.
+  const oldOmitted=out.meta?.historyTopFive===true&&Number.isSafeInteger(previousOmitted)&&previousOmitted>0?previousOmitted:0
+  const omitted=oldOmitted+(Array.isArray(out.conditionalResults)?Math.max(0,conditionalRows(out).length-conditionalResults.length):0)
+  let cached={results,additionalResults:topFive(other),...(Array.isArray(out.otherCarryResults)?{otherCarryResults}:{}),...(conditionalResults.length?{conditionalResults}:{}),meta:{...otherMeta,...(finalRotationSweep?{finalRotationSweep}:{}),...(Number.isSafeInteger(omitted)&&omitted>0?{historyConditionalOmitted:omitted}:{}),historyTopFive:true},warnings:out.warnings}
   const team=Array.isArray(first.members)?first.members.slice(0,4).map(k=>typeof k==='string'?k:k?.key).filter(k=>typeof k==='string'&&k.length<=120):[]
   const scope=decodeRecentKey(id)
   const pins=Array.isArray(rawPins)&&rawPins.length===3&&rawPins.every(x=>typeof x==='string'&&x.length<=120)?rawPins.slice():null
@@ -775,7 +782,7 @@ function refreshSearchState(){
  const carry=$('carry').value, state=carryMode(carry)
  const ready=!!caps?.mainDpsRequired&&!!inventory&&sharedInventoryFresh&&!!carry&&(manualActive()?supportsManual(carry)&&!!$('manual-rotation').value.trim():sourceSearchState(state))
   && (!fixedActive()||locks.every(s=>s.value))
- $('start').disabled=!teamCapabilitiesSettled||!ready||!!running||!isLocal||localInventoryBusy||comparisonRunning||teamHistoryLoading
+ $('start').disabled=!teamCapabilitiesSettled||!ready||!!running||!isLocal||localInventoryBusy||comparisonRunning||liveReplays.size>0||teamHistoryLoading
  refreshTeamRecent();renderComparisonQueueControls()
 }
 $('manual-rotation').addEventListener('input',()=>{
@@ -820,7 +827,7 @@ function indexUiPhysicalItems(items,kind){
  const explicit=new Set(),result=new Map(),ids=items.map(row=>{
   const id=row.id
   if(id==null||id==='')return null
-  if(typeof id!=='string'&&!(typeof id==='number'&&Number.isSafeInteger(id)))
+  if(typeof id==='string'?(id.length>=200||/[\u0000-\u001F]/.test(id)):!(typeof id==='number'&&Number.isSafeInteger(id)))
    throw Error('Некорректный ID предмета в экспорте: '+kind+'.')
   const text=String(id)
   if(explicit.has(text))throw Error('Неоднозначный ID в инвентаре: '+text+'. Переэкспортируй GOOD без повторных записей.')
@@ -854,12 +861,25 @@ function validateTeamInventory(good){
  const plain=x=>x!==null&&typeof x==='object'&&!Array.isArray(x)
  const slot=new Set(['flower','plume','sands','goblet','circlet'])
  const caps=[20,40,50,60,70,80,90]
+ // Mirror backend GOOD character identity and base-input validation.
+ const canonicalCharacters=new Map(),rosterFields=['level','ascension','constellation','weaponType'],talentFields=['auto','skill','burst']
  for(const c of good.characters){
-  if(!plain(c)||!key(c.key))throw Error('Некорректная запись персонажа. Предыдущая база не изменена.')
+  if(!plain(c)||typeof c.key!=='string'||!/^[a-zA-Z][\w]{1,78}$/.test(c.key)||['constructor','prototype','__proto__'].includes(c.key))throw Error('Некорректная запись персонажа. Предыдущая база не изменена.')
   if(!Number.isInteger(c.level)||c.level<1||c.level>100)throw Error('Некорректное поле: '+c.key+' level')
   if(!Number.isInteger(c.ascension)||c.ascension<0||c.ascension>6)throw Error('Некорректное поле: '+c.key+' ascension')
   if(c.ascension>0&&c.level<caps[c.ascension-1])throw Error('Уровень ниже заявленной фазы возвышения: '+c.key)
   if(c.ascension<6&&c.level>caps[c.ascension])throw Error('Уровень выше заявленной фазы возвышения: '+c.key)
+  if(!Number.isInteger(c.constellation)||c.constellation<0||c.constellation>6)
+   throw Error('Некорректное поле: '+c.key+' constellation (C0–C6).')
+  for(const k of talentFields){
+   const v=c.talent?.[k]
+   if(!Number.isInteger(v)||v<1||v>10)throw Error('Некорректный базовый талант: '+c.key+' '+k+' (1–10).')
+  }
+  const prior=canonicalCharacters.get(c.key)
+  if(prior){
+   if(!rosterFields.every(k=>Object.is(prior[k],c[k]))||!talentFields.every(k=>Object.is(prior.talent?.[k],c.talent?.[k])))
+    throw Error('Повторная запись персонажа с разными параметрами: '+c.key+'.')
+  }else canonicalCharacters.set(c.key,c)
  }
  for(const w of good.weapons)if(!plain(w)||!key(w.key))throw Error('Некорректная запись оружия. Предыдущая база не изменена.')
  for(const a of good.artifacts){
@@ -869,6 +889,33 @@ function validateTeamInventory(good){
  }
  // Reject ambiguous physical identities before storing a selectable profile.
  uiInventoryIndexes(good)
+}
+// Mirror gear-inventory-validation.mjs for the non-blocking import warning.
+// Unlike malformed character data, individual impossible gear rows are skipped
+// by the backend. Preserve the complete GOOD and all other usable items.
+function countUiInvalidGear(good){
+ const key=k=>typeof k==='string'&&/^[A-Za-z][A-Za-z0-9]{0,99}$/.test(k)&&!['constructor','prototype'].includes(k)
+ const int=(n,min,max)=>Number.isInteger(n)&&n>=min&&n<=max
+ const weaponCaps=[20,40,50,60,70,80,90],artifactCaps=[-1,4,8,12,16,20]
+ const basic=['hp_','atk_','def_','eleMas'],bonus=['physical','pyro','hydro','electro','cryo','dendro','anemo','geo'].map(x=>x+'_dmg_')
+ const mains={flower:new Set(['hp']),plume:new Set(['atk']),sands:new Set([...basic,'enerRech_']),goblet:new Set([...basic,...bonus]),circlet:new Set([...basic,'critRate_','critDMG_','heal_'])}
+ const sub=new Set(['atk','def','hp','atk_','hp_','def_','eleMas','critRate_','critDMG_','enerRech_'])
+ const validArtifact=a=>{
+  if(!key(a?.setKey)||!Object.hasOwn(mains,a.slotKey)||!mains[a.slotKey].has(a.mainStatKey)||
+     !int(a.rarity,1,5)||!int(a.level,0,artifactCaps[a.rarity])||!Array.isArray(a.substats)||a.substats.length>4)return false
+  const seen=new Set()
+  for(const z of a.substats){
+   if(!z?.key)continue
+   const {key:k,value:v}=z
+   if(!sub.has(k)||k===a.mainStatKey||seen.has(k)||!Number.isFinite(v)||v<0||v>10000)return false
+   seen.add(k)
+  }
+  return true
+ }
+ const validWeapon=w=>key(w?.key)&&int(w.level,1,90)&&int(w.ascension,0,6)&&int(w.refinement,1,5)&&
+  (!['Predator','SwordOfDescension','KagotsurubeIsshin'].includes(w.key)||w.refinement===1)&&
+  w.level<=weaponCaps[w.ascension]&&(w.ascension===0||w.level>=weaponCaps[w.ascension-1])
+ return {artifacts:good.artifacts.filter(a=>!validArtifact(a)).length,weapons:good.weapons.filter(w=>!validWeapon(w)).length}
 }
 // Enforce the same strict-round receipt on first display and on hydration.
 function completeTeamResultProof(out,requireRanked=false){
@@ -960,7 +1007,7 @@ function finishTeamRunStatus(message,bad=false){
  status(restored?'Показан прошлый результат. '+message:message,bad)
 }
 function resetInventoryState(){
- historyBindToken++;teamHistoryLoading=false;$('project-history-note')?.remove()
+ historyBindToken++;teamHistoryLoading=false;$('project-history-note')?.remove();$('inventory-gear-note')?.remove()
  stopSearch();for(const c of liveReplays)c.abort();running=null;customNext=null;showCustomNext();generation++;teamResultCache.beginInventory();teamPendingKey=null;clearResult()
  manualDrafts.clear();manualChoices.clear();enemyChoices.clear();teamCarryDrafts.clear();teamActiveCarry='';automaticMode='search';if(carryPicker.open)carryPicker.close();carryFilter.value=''
 }
@@ -1017,6 +1064,11 @@ function acceptInventory(good,key=JSON.stringify(['standalone',good]),profile=em
  fillCarryOptions(pick);teamActiveCarry=$('carry').value;applyEnemyDefault()
  const ownedCount=keys.filter(k=>!travelerAlias.test(k)).length+Number(keys.some(k=>travelerAlias.test(k)))
  $('counts').textContent=ownedCount+' персонажей · '+good.weapons.length+' оружий · '+good.artifacts.length+' артефактов'
+ const invalidGear=countUiInvalidGear(good)
+ if(invalidGear.artifacts||invalidGear.weapons){
+  const warning=el('p','В расчётах пропускаются некорректные вещи (артефакты: '+invalidGear.artifacts+', оружие: '+invalidGear.weapons+'). Остальной инвентарь доступен.','warn')
+  warning.id='inventory-gear-note';warning.setAttribute('role','status');$('counts').parentElement?.after(warning)
+ }
  $('cancel').hidden=true; refreshLocks()
  status(!isLocal?'Поиск доступен только на localhost.':'',!isLocal)
 }
@@ -1601,8 +1653,9 @@ function rotationEditor(rot,row,meta){
  }
  runButton.onclick=async()=>{
   if(comparisonRunning){out.textContent='Дождись сравнения двух отрядов.';return}
+  if(running||teamPendingKey||liveReplays.size){out.textContent='Дождись завершения текущего расчёта.';return}
   if(!area.value.trim()){out.textContent='Вставь команды ротации.';return}
-  const c=new AbortController();liveReplays.add(c);renderComparisonQueueControls();runButton.disabled=true;out.textContent='Проверяю сценарий с теми же вещами…'
+  const c=new AbortController();liveReplays.add(c);refreshSearchState();runButton.disabled=true;out.textContent='Проверяю сценарий с теми же вещами…'
   try{
     const objective=meta?.objective||$('dps-goal').value
     const body={inventory:goodForRequest(),carry:members[0],members,loadout:gear,customRotation:make(),rounds:Number(rounds.value),objective,
@@ -1616,7 +1669,7 @@ function rotationEditor(rot,row,meta){
     compare.append(replayCard('Моя ротация',r.custom,objective,original))
     out.replaceChildren(compare)
   }catch(e){if(e?.name!=='AbortError')out.textContent='Проверка не завершилась: '+e.message}
-  finally{liveReplays.delete(c);runButton.disabled=false;renderComparisonQueueControls()}
+  finally{liveReplays.delete(c);runButton.disabled=false;refreshSearchState()}
  }
  return wrapper
 }
@@ -2098,7 +2151,9 @@ function emptySearchStatus(meta,unavailable,{engine,carry,automatic,manual}){
 }
 function renderConditionalResults(out){
  const section=$('conditional-section'),listNode=$('conditional-results'),rows=conditionalRows(out)
- section.hidden=rows.length===0;listNode.replaceChildren()
+ const uncomputed=Number.isSafeInteger(out?.meta?.conditionalUncomputed)&&out.meta.conditionalUncomputed>0?out.meta.conditionalUncomputed:0
+ const omitted=out?.meta?.historyTopFive===true&&Number.isSafeInteger(out.meta.historyConditionalOmitted)&&out.meta.historyConditionalOmitted>0?out.meta.historyConditionalOmitted:0
+ section.hidden=rows.length===0&&!uncomputed&&!omitted;listNode.replaceChildren()
  for(const r of rows){
   const details=el('details',null,'conditional-card'),summary=el('summary'),party=el('span',null,'candidate-names')
   const unmet=new Map(r.unmetConstellations.map(x=>[x.character,x]))
@@ -2137,7 +2192,8 @@ function renderConditionalResults(out){
   }
   details.append(body);details.open=!hasDiagnostic;listNode.append(details)
  }
- if(Number.isInteger(out?.meta?.conditionalUncomputed)&&out.meta.conditionalUncomputed>0)listNode.append(el('p','Не рассчитано из-за лимита проверки: '+out.meta.conditionalUncomputed,'note warn'))
+ if(uncomputed)listNode.append(el('p','Не рассчитано из-за лимита проверки: '+uncomputed,'note warn'))
+ if(omitted)listNode.append(el('p','В истории не сохранено условных расчётов: '+omitted+'. Пересчитай для всех проверок.','note warn'))
  return rows.length>0
 }
 function render(out){
@@ -2417,7 +2473,7 @@ function teamSearchRequest(){
  return {inventory:goodForRequest(),...(customRotation?{customRotation}:{}),carry,locked:fixed,excluded:excludedKeys(),rounds:Number($('rounds').value),objective:$('dps-goal').value,rvPrior:$('rv-prior-search').checked,artifactLevelFilter:$('artifact-level-filter').checked,targetLevel:Number($('target-level').value),targetResistancePct:Number($('target-resistance').value),mode:useManual?'gear':$('mode').value,freezable:$('freezable').value==='true'}
 }
 $('query').addEventListener('submit',async e=>{
- e.preventDefault();if(!teamCapabilitiesSettled||!caps?.mainDpsRequired||!inventory||!sharedInventoryFresh||!isLocal||running||localInventoryBusy||comparisonRunning||teamHistoryLoading)return
+ e.preventDefault();if(!teamCapabilitiesSettled||!caps?.mainDpsRequired||!inventory||!sharedInventoryFresh||!isLocal||running||localInventoryBusy||comparisonRunning||liveReplays.size||teamHistoryLoading)return
  const fixed=locks.map(s=>s.value).filter(Boolean)
  const carry=$('carry').value, selected=carryMode(carry), useManual=manualActive()
  if(fixedActive()&&fixed.length!==3){status('Выбери трёх союзников.',true);return}

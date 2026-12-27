@@ -1,3 +1,4 @@
+import {samePhysicalOwner,hasPhysicalOwner} from './physical-item-owner.mjs'
 // Optional recovery for a completely failed roster, not a reason to weaken
 // authored burst gates or change the actual rotation. The native simulation
 // must establish the failure as energy-related, or the exact reviewed
@@ -44,8 +45,8 @@ export function proposeRequiredBurstRecovery(inventory,team,rows,searchGear,{opt
  const max=Math.min(4,limit)
  let artifacts,weapons
  try{artifacts=indexOwnedPhysicalItems(inventory.artifacts,'artifact');weapons=indexOwnedPhysicalItems(inventory.weapons,'weapon')}catch{return []}
- const legal=(item,c)=>item&&!(options.respectLocks&&item.lock&&item.location!==c)&&
-   !(item.location&&item.location!==c&&(options.allowBorrow===false||options.protectedCharacters?.includes(item.location)))
+ const legal=(item,c)=>item&&!(options.respectLocks&&item.lock&&!samePhysicalOwner(item.location,c))&&
+   !(item.location&&!samePhysicalOwner(item.location,c)&&(options.allowBorrow===false||hasPhysicalOwner(options.protectedCharacters,item.location)))
  const fit=a=>!checkAssignment(a,members,{allowPartial:true}).length&&members.every(c=>{
   const g=a[c],w=weapons.get(String(g.weaponId))
   if(!legal(w,c)||weaponDataIssue(w)||options.fixedWeapons?.[c]!=null&&String(options.fixedWeapons[c])!==String(g.weaponId))return false

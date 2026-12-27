@@ -1,3 +1,8 @@
+import {neuvilletteCurrentRows} from './sourced-neuvillette-current-20261227.mjs'
+import {cynoMityaRows} from './sourced-cyno-mitya.mjs'
+import {wrioMityaRows} from './sourced-wrio-mitya.mjs'
+import {mityaSucroseRows} from './sourced-mitya-sucrose.mjs'
+import {sandroneDanicaRows} from './sourced-sandrone-danica.mjs'
 import {cycle2ImportRows} from './sourced-cycle2-import-20261226.mjs'
 import {jean20261226Rows} from './sourced-jean-20261226.mjs'
 import {raidenQaRows} from './sourced-raiden-qa-20261226.mjs'
@@ -30,6 +35,10 @@ import {zibaiAinoSourceRows} from './zibai-aino-composer.mjs'
 // Normalized action facts from credited, native-checked scenarios. No author gear/stat templates.
 export const nativeCarryModels = ["Aino","Albedo","Alhaitham","Aloy","Alyosha","Amber","Anastasya","AratakiItto","Arlecchino","Baizhu","Barbara","Beidou","Bennett","Candace","Charlotte","Chasca","Chevreuse","Chiori","Chongyun","Citlali","Clorinde","Collei","Columbina","Cyno","Dahlia","Dehya","Diluc","Diona","Dori","Durin","Emilie","Escoffier","Eula","Faruzan","Fischl","Flins","Freminet","Furina","Gaming","Ganyu","Gorou","HuTao","Iansan","Ifa","Illuga","Ineffa","Jahoda","Jean","Kachina","KaedeharaKazuha","Kaeya","KamisatoAyaka","KamisatoAyato","Kaveh","Keqing","Kinich","Kirara","Klee","KujouSara","KukiShinobu","LanYan","Lauma","Layla","Linnea","Lisa","Lohen","Lynette","Lyney","Mavuika","Mika","Mitya","Mona","Mualani","Nahida","Navia","Nefer","Neuvillette","Nicole","Nilou","Ningguang","Noelle","Odette","Ororon","Prune","Qiqi","RaidenShogun","Razor","Rosaria","Sandrone","SangonomiyaKokomi","Sayu","Sethos","Shenhe","ShikanoinHeizou","Sigewinne","Skirk","Sucrose","Tartaglia","Thoma","Tighnari","TravelerAnemo","TravelerCryo","TravelerDendro","TravelerElectro","TravelerGeo","TravelerHydro","TravelerPyro","Valeriy","Varesa","Varka","Venti","Vesna","Vodyanitsa","Wanderer","Wriothesley","Xiangling","Xianyun","Xiao","Xilonen","Xingqiu","Xinyan","YaeMiko","Yanfei","Yaoyao","Yelan","Yoimiya","YumemizukiMizuki","YunJin","Zhongli","Zibai"];
 export const sourceRows = [
+...cynoMityaRows,
+...wrioMityaRows,
+...mityaSucroseRows,
+...sandroneDanicaRows,
 {"id":"mitya-gamewith-yam-val-odette","carry":"Mitya","role":"main","members":["Mitya","YaeMiko","Odette","Valeriy"],"active":"yaemiko","body":"yaemiko skill:3; if .yaemiko.burst.ready { yaemiko burst; } odette skill,skill; valeriy skill,burst,charge; mitya skill[hold=1],charge,burst,charge;","author":"GameWith · 16.12.2026","link":"https://gamewith.net/genshin-impact/article/show/78076","distance":2.4,"settleFrames":0,"title":"Митя: Яэ Мико, Одетта и Валерий","requiredBursts":{"Mitya":1,"Valeriy":1},"description":"Последовательность GameWith от 16 декабря 2026. Яэ использует Q по готовности; Митя удерживает особую заряженную атаку до расходования маяков. Проверена на 2 и 4 кругах в симуляторе; это не замер в игре.","moves":[["YaeMiko","E×3, Q по готовности"],["Odette","E → особая E"],["Valeriy","E → Q → особая заряженная"],["Mitya","Удержание E → удержание C → Q → удержание C"]]},
 {"id":"cycle5-valeriy-selected-mitya-yam-odette","carry":"Valeriy","role":"driver","members":["Valeriy","Mitya","YaeMiko","Odette"],"active":"yaemiko","body":"yaemiko skill:3; if .yaemiko.burst.ready { yaemiko burst; } odette skill,skill; valeriy skill,burst,charge; mitya skill[hold=1],charge,burst,charge;","author":"GameWith · 16.12.2026","link":"https://gamewith.net/genshin-impact/article/show/78076","distance":2.4,"settleFrames":0,"title":"Валерий: поддержка Мити, Яэ Мико и Одетты","requiredBursts":{"Mitya":1,"Valeriy":1},"description":"Тот же проверенный сценарий Мити из GameWith от 16 декабря 2026, без изменения последовательности. Валерий — поддержка; отряд отображается во вкладке с другим лидером по урону. Симуляция, не замер в игре.","moves":[["YaeMiko","E×3, Q по готовности"],["Odette","E → особая E"],["Valeriy","E → Q → особая заряженная"],["Mitya","Удержание E → удержание C → Q → удержание C"]]},
 ...cycle2ImportRows,
@@ -464,6 +473,7 @@ export const sourceRows = [
 {"id":"neuv-readiness-RwDBQDFHPjD7","carry":"Neuvillette","role":"main","members":["Neuvillette","Columbina","KaedeharaKazuha","Fischl"],"active":"neuvillette","body":"neuvillette skill; columbina skill; if .columbina.burst.ready { columbina burst; } kaedeharakazuha skill,high_plunge; fischl attack,skill; if .kaedeharakazuha.burst.ready { kaedeharakazuha burst; } neuvillette charge,burst,skill,charge; kaedeharakazuha skill,high_plunge; fischl attack:2; if .fischl.burst.ready { fischl burst; } neuvillette charge:2; ","author":"сообщество KQM — адаптация","title":"Нёвиллет: ульты саппортов только при готовности","link":"https://db.kqm.gg/db/RwDBQDFHPjD7","distance":2.4,"settleFrames":173,"moves":[["Neuvillette","E"],["Columbina","E → Q, если готова"],["KaedeharaKazuha","E, удар в падении"],["Fischl","N1 → E"],["KaedeharaKazuha","Q при готовности"],["Neuvillette","C → Q → E → C"],["KaedeharaKazuha","E и удар в падении"],["Fischl","N2 → Q при готовности"],["Neuvillette","2 заряженных"]]},
 ...ganyuShieldMeltRows,
 ...crossCharacterRows,
+...neuvilletteCurrentRows,
 ...neferValeriyRows,
 ...lanYanRows,
 ...lowCoverageRows,

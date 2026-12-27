@@ -44,7 +44,7 @@ export function createSearchJobs({activeLimit,canStart,onStart,onFinish,run,cloc
  function view(j){
    const state=j.state, terminal=!['running','queued'].includes(state)
    return {id:j.id,state,stage:j.stage,label:labels[j.stage]??j.stage,done:j.count,total:j.total,
-     elapsed:Math.max(0,Math.floor((clock()-j.start)/1000)),...(!terminal?estimate(j):{}),
+     elapsed:Math.max(0,Math.floor(((j.finished??clock())-j.start)/1000)),...(!terminal?estimate(j):{}),
      ...(state==='done'?{result:j.result}:{}),...(j.error?{error:j.error}:{}),activeLimit}
  }
  function start(payload){

@@ -8,7 +8,7 @@ export function indexOwnedPhysicalItems(items,kind){
   if(!row||typeof row!=='object'||Array.isArray(row))return null
   const id=row.id
   if(id==null||id==='')return null
-  if(typeof id!=='string'&&!(typeof id==='number'&&Number.isSafeInteger(id))) {
+  if(typeof id==='string'?(id.length>=200||/[\u0000-\u001F]/.test(id)):!(typeof id==='number'&&Number.isSafeInteger(id))) {
    const error=Error('Некорректный ID предмета в экспорте: '+kind+'.')
    error.code='INVENTORY_ITEM_ID_INVALID';throw error
   }

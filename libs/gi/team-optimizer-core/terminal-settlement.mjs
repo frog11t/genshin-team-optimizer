@@ -27,6 +27,21 @@ const audited = Object.freeze({
   // Tartaglia source ends in ranged Q after leaving melee stance. Terminal
   // ranged Q had no damage despite success marker; 100f restores the impact.
   'source-878qCjdgdGGz': ['Tartaglia', /tartaglia burst;\s*$/, 100],
+  // Native paired exact-source diagnostics 26 Dec: final 8-hit Equitable
+  // Judgment begins after the marker, last impact +173f.
+  'source-guide-cross-neuv-durin-xilonen-furina': ['Neuvillette', /neuvillette charge:2;\s*$/, 180],
+  'source-guide-cross-neuv-durin-albedo-furina': ['Neuvillette', /neuvillette charge:2;\s*$/, 180],
+  // Final CA triggers both projection hits at +26/+35f.
+  'source-7GcTCcMQKhqN': ['Alhaitham', /alhaitham skill,attack:3,charge,attack:3,charge,attack:3,charge;\s*$/, 40],
+  'source-rgkntWQdGHzw': ['Alhaitham', /alhaitham attack:3,dash,attack:3,skill,attack:3,dash,attack:3,charge,dash,attack:3,dash,attack:3,charge;\s*$/, 40],
+  // Exact aliases with Tighnari finishing the same source: one Wreath and
+  // eight Clusterbloom projectiles land after the marker, last at +45f.
+  'source-WrBDMrqRLHtD': [['Tighnari','Dori'], /tighnari skill,aim:3;\s*$/, 50],
+  'source-bT8Wd6rGg7mN': [['Tighnari','RaidenShogun'], /tighnari skill,aim,burst,aim:2;\s*$/, 50],
+  'source-zh6pJTNH7Jmb': [['Tighnari','RaidenShogun'], /tighnari skill,aim,burst,aim:2;\s*$/, 50],
+  'source-kwkK9dtnBrMn': ['Yelan', /yelan skill,attack,aim;\s*$/, 12],
+  'source-M7FR6fGJzzt7': ['Tartaglia', /tartaglia aim;\s*$/, 12],
+  'source-GbBbjQPzhPgf': ['Tartaglia', /tartaglia aim;\s*$/, 12],
 })
 export function verifiedTerminalFrames(profile){
   // customProfile keeps the original server-owned profile ID only when the
@@ -41,7 +56,7 @@ export function verifiedTerminalFrames(profile){
   if(id==='source-cycle2-sige-furina-xl-bennett'&&profile.members?.[0]==='Sigewinne'&&/sigewinne burst;\s*$/.test(profile.body))
     return Number.isInteger(profile.terminalConstellation)&&profile.terminalConstellation>=4?330:130
   const row=Object.hasOwn(audited,id)?audited[id]:null
-  if(!row||profile.members?.[0]!==row[0]||!row[1].test(profile.body))return null
+  if(!row||!(Array.isArray(row[0])?row[0].includes(profile.members?.[0]):profile.members?.[0]===row[0])||!row[1].test(profile.body))return null
   return row[2]
 }
 export function terminalSettlementFrames(profile){

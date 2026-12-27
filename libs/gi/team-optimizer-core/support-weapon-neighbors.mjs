@@ -1,3 +1,4 @@
+import {samePhysicalOwner,hasPhysicalOwner} from './physical-item-owner.mjs'
 // Optional bounded one-slot challenger proposals. This module does not rank DPS;
 // callers must evaluate each variant in exactly the anchor's rotation and target.
 import {weaponDataIssue} from './gear-inventory-validation.mjs'
@@ -70,8 +71,8 @@ export function proposeSupportWeaponNeighbors(inventory,members,loadout,{
   const candidates=[]
   for(const [id,w] of wp){
    if(occupied.has(id)||weaponDataIssue(w)||starter.has(w.key)||((dormantHakushin||dormantAmber)&&w.key===prev.key)||type(w)!==expectedType||
-     w.location&&w.location!==c&&(allowBorrow===false||protectedCharacters.includes(w.location))||
-     respectLocks&&w.lock&&w.location!==c||numeric(w.level)<1)continue
+     w.location&&!samePhysicalOwner(w.location,c)&&(allowBorrow===false||hasPhysicalOwner(protectedCharacters,w.location))||
+     respectLocks&&w.lock&&!samePhysicalOwner(w.location,c)||numeric(w.level)<1)continue
    const v=ownedWeaponBaseStats(w), scaled=numeric(v?.secondary?.value), sub=v?.secondary?.key
    const i=p.weapons.indexOf(w.key), preferred=i<0?0:Math.max(2,16-i*4)
    const er=sub==='enerRech_'?scaled:0

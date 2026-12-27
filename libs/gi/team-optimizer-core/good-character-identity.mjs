@@ -25,6 +25,20 @@ export function characterLevelIssue(row) {
  if(ascension!==6&&level>levelCaps[ascension])return 'Уровень выше заявленной фазы возвышения: '+key
  return null
 }
+// A character with an impossible constellation or missing/invalid base talents
+// cannot enter any native simulation. Reject it before a job starts, instead
+// of silently discarding every rotation that happens to use the character.
+export function characterInputIssue(row){
+ const level=characterLevelIssue(row)
+ if(level)return level
+ if(!Number.isInteger(row.constellation)||row.constellation<0||row.constellation>6)
+   return 'Некорректное поле: '+row.key+' constellation (C0–C6).'
+ for(const k of talentFields){
+   const v=row.talent?.[k]
+   if(!Number.isInteger(v)||v<1||v>10)return 'Некорректный базовый талант: '+row.key+' '+k+' (1–10).'
+ }
+ return null
+}
 export function indexGoodCharacters(rows){
  if(!Array.isArray(rows))throw Error('Нет списка персонажей в экспорте GOOD.')
  const chars=new Map()

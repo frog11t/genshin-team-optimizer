@@ -8,7 +8,7 @@ const from=source.indexOf('function indexUiPhysicalItems('),to=source.indexOf('/
 const artFrom=source.indexOf('function displayedArtifact('),artTo=source.indexOf('function gearCard(',artFrom)
 const c=vm.createContext({})
 vm.runInContext("const teamInventoryBounds={characters:400,weapons:2500,artifacts:12000};"+source.slice(from,to)+source.slice(artFrom,artTo)+';this.index=indexUiPhysicalItems;this.validate=validateTeamInventory;this.resolve=displayedArtifact;',c)
-const makeGood=(weapons,artifacts=[])=>({characters:[{key:'Odette',level:90,ascension:6}],weapons:weapons.map(x=>({key:'FavoniusSword',...x})),artifacts:artifacts.map(x=>({setKey:'HeartOfTheFurnace',slotKey:'flower',...x}))})
+const makeGood=(weapons,artifacts=[])=>({characters:[{key:'Odette',level:90,ascension:6,constellation:0,talent:{auto:1,skill:1,burst:1}}],weapons:weapons.map(x=>({key:'FavoniusSword',...x})),artifacts:artifacts.map(x=>({setKey:'HeartOfTheFurnace',slotKey:'flower',...x}))})
 test('frontend rejects duplicate and invalid physical IDs before saving a profile',()=>{
  for(const ids of [[{id:7},{id:'7'}],[{id:'same'},{id:'same'}],[{id:true}],[{id:{}}],[{id:1.5}]]){
   assert.throws(()=>c.validate(makeGood(ids)),/ID/)
@@ -34,9 +34,9 @@ test('frontend map mirrors backend canonical keys for idless rows, numeric IDs, 
 test('frontend rejects impossible level/ascension combinations before profile save',()=>{
  const good=makeGood([{id:'ok'}])
  for(const [level,ascension] of [[1,6],[90,5],[21,0],[100,5],[101,6],[undefined,6],[90,undefined],[90,7],[20,1.5]]){
-  assert.throws(()=>c.validate({...good,characters:[{key:'Bennett',level,ascension}]}),/поле|возвышения/)
+  assert.throws(()=>c.validate({...good,characters:[{key:'Bennett',level,ascension,constellation:0,talent:{auto:1,skill:1,burst:1}}]}),/поле|возвышения/)
  }
  for(const [level,ascension] of [[1,0],[20,0],[20,1],[40,1],[40,2],[80,5],[80,6],[90,6],[91,6],[100,6]]){
-  assert.doesNotThrow(()=>c.validate({...good,characters:[{key:'Bennett',level,ascension}]}))
+  assert.doesNotThrow(()=>c.validate({...good,characters:[{key:'Bennett',level,ascension,constellation:0,talent:{auto:1,skill:1,burst:1}}]}))
  }
 })

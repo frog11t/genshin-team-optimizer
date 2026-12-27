@@ -1,3 +1,4 @@
+import {samePhysicalOwner,hasPhysicalOwner} from './physical-item-owner.mjs'
 // A carry-weapon upgrade can shift energy demand: one-slot scores are not
 // composable. Only after the actual authored rotation reports hidden energy
 // wait on a mandatory support Q, test a bounded paired weapon alternative.
@@ -16,7 +17,7 @@ export function proposeCarryWeaponPairRecovery(inventory,row,{options={},limit=2
  try{items=indexOwnedPhysicalItems(inventory.weapons,'weapon')}catch{return []}
  const type=kind(get(options.characterWeaponTypes,c)??gearMetadata(c).weaponType)
  const legal=w=>w&&!weaponDataIssue(w)&&kind(weaponCatalogType(w.key)??get(options.weaponTypes,w.key))===type&&
-  !(options.respectLocks&&w.lock&&w.location!==c)&&!(w.location&&w.location!==c&&(options.allowBorrow===false||options.protectedCharacters?.includes(w.location)))
+  !(options.respectLocks&&w.lock&&!samePhysicalOwner(w.location,c))&&!(w.location&&!samePhysicalOwner(w.location,c)&&(options.allowBorrow===false||hasPhysicalOwner(options.protectedCharacters,w.location)))
  const used=new Set(m.map(k=>String(a[k].weaponId)))
  if(!type||!legal(items.get(String(a[c].weaponId))))return []
  const candidates=[]

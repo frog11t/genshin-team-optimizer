@@ -1,3 +1,4 @@
+import {samePhysicalOwner,hasPhysicalOwner} from './physical-item-owner.mjs'
 // Bounded physical single-weapon challengers for an already measured carry.
 // The stock gear search uses passive/name hints and carry-artifact diversity
 // deliberately pins the weapon. A good unlisted HP/CR/CD/etc. weapon can
@@ -21,8 +22,8 @@ export function proposeCarryWeaponDiversity(inventory,row,carry,{options={},seen
  const expected=kind(get(options.characterWeaponTypes,carry)??gearMetadata(carry).weaponType)
  const type=w=>kind(weaponCatalogType(w.key)??get(options.weaponTypes,w.key))
  const legal=(w,c)=>w&&!weaponDataIssue(w)&&
-   !(options.respectLocks&&w.lock&&w.location!==c)&&
-   !(w.location&&w.location!==c&&(options.allowBorrow===false||options.protectedCharacters?.includes(w.location)))
+   !(options.respectLocks&&w.lock&&!samePhysicalOwner(w.location,c))&&
+   !(w.location&&!samePhysicalOwner(w.location,c)&&(options.allowBorrow===false||hasPhysicalOwner(options.protectedCharacters,w.location)))
  if(!current||!expected||type(current)!==expected||members.some(k=>!legal(indexed.get(String(anchor[k].weaponId)),k)))return []
  const role=gearRoleProfile(carry,{team:members,mode:get(options.roleModes,carry)})
  const custom=get(options.profiles,carry)

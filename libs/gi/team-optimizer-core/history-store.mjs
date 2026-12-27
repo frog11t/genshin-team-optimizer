@@ -76,12 +76,41 @@ function validMeasured(s,strict){
   ['invalid_marker_trials','missing_evidence_trials','incomplete_marker_trials','no_successful_combat_trials'].every(k=>p.failures?.[k]===0)&&
   Array.isArray(p.rounds)&&p.rounds.length===s.rounds&&p.rounds.every((r,i)=>r?.index===i&&r.markerTrials===96&&r.combatTrials===96)
 }
+// Archived score-only rows may have omitted gear entirely. If a row contains
+// gear, it must identify one physical item per slot, with no sharing across
+// members. Do not require a raw inventory on the project history endpoint.
+function validPhysicalAssignments(assignments,members){
+ if(assignments===undefined)return true
+ if(!plain(assignments))return false
+ if(Object.keys(assignments).length===0)return true
+ if(!sameKeys(Object.keys(assignments),members))return false
+ const weapons=new Set(),artifacts=new Set(),slots=['flower','plume','sands','goblet','circlet']
+ for(const member of members){
+  const g=assignments[member]
+  if(!plain(g)||!idValue(g.weaponId)||!Array.isArray(g.artifactIds)||g.artifactIds.length!==5)return false
+  const weaponId=String(g.weaponId)
+  if(weapons.has(weaponId))return false
+  weapons.add(weaponId)
+  if(plain(g.weapon)&&g.weapon.id!=null&&String(g.weapon.id)!==weaponId)return false
+  if(g.artifacts!==undefined&&!plain(g.artifacts)&&!Array.isArray(g.artifacts))return false
+  for(const [i,id] of g.artifactIds.entries()){
+   const slot=slots[i]
+   const part=Array.isArray(g.artifacts)?g.artifacts.find(a=>a?.slotKey===slot):g.artifacts?.[slot]
+   if(id===null){if(part!=null)return false;continue}
+   if(!idValue(id)||artifacts.has(String(id)))return false
+   artifacts.add(String(id))
+   if(typeof part==='string'&&part!==String(id)||plain(part)&&
+     (part.id!=null&&String(part.id)!==String(id)||part.slotKey!=null&&part.slotKey!==slot))return false
+  }
+ }
+ return true
+}
 function validResult(row,strict,settings,expectedRole){
  if(!plain(row)||row.conditional===true||row.intendedSourceValid===false||row.unmetConstellations!==undefined||row.diagnostic!==undefined||!cleanRotationFlags(row.rotation)||!cleanRotationFlags(row.simplerRotation?.rotation)||!Array.isArray(row.members)||row.members.length!==4)return false
  const keys=row.members.map(x=>typeof x==='string'?x:x?.key)
  if(!keys.every(ownKey)||new Set(keys).size!==4||keys[0]!==settings.carry||
     settings.locked.some(k=>!keys.includes(k))||settings.excluded.some(k=>keys.includes(k))||
-    !validMeasured(row.simulation,strict)||!conditionsMatch(row.simulation,settings))return false
+    !validPhysicalAssignments(row.assignments,keys)||!validMeasured(row.simulation,strict)||!conditionsMatch(row.simulation,settings))return false
  if(expectedRole){
   if(row.simulation.method!=='gcsim'||mainDpsStatus(settings.carry,keys,row.simulation)!==expectedRole)return false
   if(expectedRole==='other'){
@@ -105,7 +134,7 @@ function validResult(row,strict,settings,expectedRole){
 // A blocked authored rotation is a diagnosis of the actual inventory, never
 // an eligible team or a measured comparison row. Only the nested proof can
 // contain metrics; do not accept any outer score, leader or replay variant.
-const idValue=v=>typeof v==='string'&&v.length>0||Number.isSafeInteger(v)
+const idValue=v=>typeof v==='string'&&v.length>0&&v.length<=200&&!/[\u0000-\u001F]/.test(v)||Number.isSafeInteger(v)
 const equalCanonical=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b))
 const noOuterMetrics=s=>['dps','damage','cumulativePeak','memberDps','peak','duration','roundProof'].every(k=>!Object.hasOwn(s,k))
 function validConditional(row,strict,settings){

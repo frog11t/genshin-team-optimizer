@@ -17,12 +17,12 @@ test('Windows simulation starts at exactly 2 GiB free RAM',()=>{
   assert.equal(hasMemoryReserve('win32',0),false)
 })
 
-test('running Windows simulation retains 1.5 GiB emergency reserve',()=>{
-  assert.equal(RUNNING_MEMORY_RESERVE_GIB,1.5)
+test('running Windows simulation retains 2 GiB emergency reserve',()=>{
+  assert.equal(RUNNING_MEMORY_RESERVE_GIB,2)
   const running=(bytes)=>hasMemoryReserve('win32',bytes,RUNNING_MEMORY_RESERVE_GIB)
-  assert.equal(running(1.5*GiB-1),false)
-  assert.equal(running(1.5*GiB),true)
-  assert.equal(running(1.75*GiB),true)
+  assert.equal(running(2*GiB-1),false)
+  assert.equal(running(2*GiB),true)
+  assert.equal(running(1.75*GiB),false)
   assert.equal(hasMemoryReserve('win32',1.75*GiB),false)
 })
 

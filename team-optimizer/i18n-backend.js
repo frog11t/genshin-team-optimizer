@@ -118,6 +118,7 @@ window.GO_I18N_DICTIONARIES.push({ exact: {
   "Адаптация ротации KQM": "Adapted from KQM",
   "KQM — адаптация": "KQM adaptation",
   "KQM и Icy Veins — адаптация": "Adapted from KQM and Icy Veins",
+  "Ротация KQM Sim DB": "KQM Sim DB rotation",
   "сообщество KQM": "KQM community",
   "сообщество KQM — адаптация": "Adapted from the KQM community",
   "Линнея: заряженные выстрелы с Гео Путешественником": "Linnea: Charged Shots with Geo Traveler",
@@ -290,7 +291,12 @@ window.GO_I18N_DICTIONARIES.push({ exact: {
   "Коломбина, Шилонен и Инеффа": "Columbina, Xilonen and Ineffa",
   "Цзы Бай: Коломбина, Шилонен и Инеффа": "Zibai: Columbina, Xilonen and Ineffa",
   "Цзы Бай: Коломбина, Шилонен и Инеффа · ранний усиленный E C1+": "Zibai: Columbina, Xilonen and Ineffa · early enhanced Skill C1+"
-}, patterns: [[new RegExp("^Некорректное поле: (.+)$", "u"),"Invalid field: $1"],
+}, patterns: [
+[/^В расчётах пропускаются некорректные вещи \(артефакты: (\d+), оружие: (\d+)\)\. Остальной инвентарь доступен\.$/u,'Invalid items excluded from calculation (artifacts: $1, weapons: $2). The rest of the inventory remains available.'],
+[/Некорректное поле: ([A-Za-z]\w{1,78} constellation \(C0–C6\)\.)/gu,'Invalid field: $1'],
+[/Некорректный базовый талант: ([A-Za-z]\w{1,78}) (auto|skill|burst) \(1–10\)\./gu,'Invalid base talent: $1 $2 (1–10).'],
+[/Повторная запись персонажа с разными параметрами: ([A-Za-z]\w{1,78})\./gu,'Conflicting duplicate character entry: $1.'],
+[new RegExp("^Некорректное поле: (.+)$", "u"),"Invalid field: $1"],
 [new RegExp("^Некорректный ключ: (.+)$", "u"),"Invalid key: $1"],
 [new RegExp("^Нет списка (.+)$", "u"),"Missing $1 list"],
 [new RegExp("^Неоднозначный ID в инвентаре: (.+)$", "u"),"Duplicate inventory ID: $1"],

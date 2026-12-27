@@ -1,0 +1,288 @@
+--- a/cmd/gcsim/main.go
++++ b/cmd/gcsim/main.go
+@@ -10,6 +10,7 @@
+ 	"log"
+ 	"os"
+ 	"os/exec"
++	"path/filepath"
+ 	"runtime"
+ 	"runtime/pprof"
+ 	"strconv"
+@@ -26,27 +27,28 @@
+ var updateVersion string
+ 
+ type opts struct {
+-	pairedSeed          uint64
+-	optimizerRoundProof string
+-	optimizerRounds     int
+-	optimizerFrameCap   int
+-	config              string
+-	out                 string // file result name
+-	sample              string // file sample name
+-	sampleMinDps        string // file sample name for the min-DPS run
+-	sampleMaxDps        string // file sample name for the max-DPS run
+-	gz                  bool
+-	serve               bool
+-	nobrowser           bool
+-	norun               bool
+-	keepserving         bool
+-	substatOptim        bool
+-	substatOptimFull    bool
+-	verbose             bool
+-	options             string
+-	cpuprofile          string
+-	memprofile          string
+-	update              bool
++	pairedSeed            uint64
++	optimizerPairedSample bool
++	optimizerRoundProof   string
++	optimizerRounds       int
++	optimizerFrameCap     int
++	config                string
++	out                   string // file result name
++	sample                string // file sample name
++	sampleMinDps          string // file sample name for the min-DPS run
++	sampleMaxDps          string // file sample name for the max-DPS run
++	gz                    bool
++	serve                 bool
++	nobrowser             bool
++	norun                 bool
++	keepserving           bool
++	substatOptim          bool
++	substatOptimFull      bool
++	verbose               bool
++	options               string
++	cpuprofile            string
++	memprofile            string
++	update                bool
+ }
+ 
+ const (
+@@ -93,11 +95,16 @@
+ 
+ 	flag.Uint64Var(&opt.pairedSeed, "seed", 0, "fix the local simulation trial stream for paired comparisons (0 uses fresh seeds)")
+ 
++	flag.BoolVar(&opt.optimizerPairedSample, "optimizer-paired-sample", false, "generate the first paired ensemble trial as the sample in this process (requires proof, output and sample)")
+ 	flag.StringVar(&opt.optimizerRoundProof, "optimizer-round-proof", "", "write opt-in optimizer proof JSON sidecar for all native trials")
+ 	flag.IntVar(&opt.optimizerRounds, "optimizer-rounds", 0, "expected ordered optimizer round markers (2..12) in each native trial")
+ 	flag.IntVar(&opt.optimizerFrameCap, "optimizer-frame-cap", 0, "fail an incomplete optimizer simulation at this frame (0 disables the cap)")
+ 
+ 	flag.Parse()
++	pairedSampleSeed, err := validateOptimizerPairedSample(opt, version)
++	if err != nil {
++		return err
++	}
+ 
+ 	if opt.optimizerFrameCap < 0 || (opt.optimizerFrameCap > 0 && (opt.substatOptim || opt.substatOptimFull || opt.serve || opt.update)) {
+ 		return fmt.Errorf("optimizer frame cap requires a nonnegative frame limit and normal simulation or sample")
+@@ -122,7 +129,7 @@
+ 		return nil
+ 	}
+ 
+-	_, err := os.Stat(opt.config)
++	_, err = os.Stat(opt.config)
+ 	usedCLI := false
+ 	flag.Visit(func(f *flag.Flag) {
+ 		usedCLI = true
+@@ -211,6 +218,10 @@
+ 		if err != nil {
+ 			return err
+ 		}
++		if opt.optimizerPairedSample {
++			// The embedded sample seed describes the sample actually written.
++			res.SampleSeed = strconv.FormatUint(pairedSampleSeed, 10)
++		}
+ 		var data []byte
+ 		data, hash, err = res.SignedJSON(key)
+ 		if err != nil {
+@@ -235,6 +246,10 @@
+ 		}
+ 	}
+ 
++	if opt.optimizerPairedSample && (proof == nil || !proof.Complete) {
++		return fmt.Errorf("optimizer paired sample requires a complete ensemble round proof")
++	}
++
+ 	if opt.sample != "" {
+ 		var err error
+ 		if opt.norun {
+@@ -249,6 +264,13 @@
+ 				opt.gz,
+ 				simopt,
+ 			)
++		} else if opt.optimizerPairedSample {
++			// Reproduce the same first trial as a separate -nr -sample
++			// invocation. The proof and ensemble already completed above.
++			sampleOpt := simopt
++			sampleOpt.OptimizerRoundProof = nil
++			sampleOpt.OptimizerProofRounds = 0
++			err = writeSample(pairedSampleSeed, opt.sample, opt.config, opt.gz, sampleOpt)
+ 		} else {
+ 			err = parseStrSeedAndWriteSample(
+ 				res.SampleSeed,
+@@ -332,6 +354,47 @@
+ 	return nil
+ }
+ 
++// Fail closed on inconsistent paired sampling combinations. This lane is
++// for the optimizer's private plain JSON ensemble, proof and control trace.
++func validateOptimizerPairedSample(opt opts, version bool) (uint64, error) {
++	if !opt.optimizerPairedSample {
++		return 0, nil
++	}
++	if version || opt.update || opt.norun || opt.serve || opt.keepserving || opt.substatOptim || opt.substatOptimFull ||
++		opt.gz || opt.sampleMinDps != "" || opt.sampleMaxDps != "" ||
++		opt.pairedSeed == 0 || opt.config == "" || opt.out == "" || opt.sample == "" || opt.optimizerRoundProof == "" ||
++		opt.optimizerRounds < roundproof.MinRounds || opt.optimizerRounds > roundproof.MaxRounds ||
++		opt.optimizerFrameCap < 0 {
++		return 0, fmt.Errorf("optimizer paired sample requires a normal nonzero-seed simulation, separate plain JSON output and sample, and round proof")
++	}
++	paths := []string{opt.config, opt.out, opt.sample, opt.optimizerRoundProof}
++	seen := make(map[string]bool, len(paths))
++	var prev []os.FileInfo
++	for _, p := range paths {
++		abs, err := filepath.Abs(p)
++		if err != nil {
++			return 0, err
++		}
++		if seen[abs] {
++			return 0, fmt.Errorf("optimizer paired sample paths must be distinct")
++		}
++		seen[abs] = true
++		// Also reject pre-existing symlink/hardlink aliases.
++		info, err := os.Stat(abs)
++		if err == nil {
++			for _, earlier := range prev {
++				if os.SameFile(info, earlier) {
++					return 0, fmt.Errorf("optimizer paired sample paths must be distinct")
++				}
++			}
++			prev = append(prev, info)
++		} else if !errors.Is(err, os.ErrNotExist) {
++			return 0, err
++		}
++	}
++	return simulator.FirstPairedTrialSeed(opt.pairedSeed)
++}
++
+ // open opens the specified URL in the default browser of the user.
+ func open(url string) error {
+ 	var cmd string
+@@ -375,7 +438,9 @@
+ 	if err != nil {
+ 		return err
+ 	}
+-	sample.Save(outputPath, gz)
++	if err := sample.Save(outputPath, gz); err != nil {
++		return err
++	}
+ 	fmt.Printf("Generated sample with seed %v to %s\n", seed, outputPath)
+ 
+ 	return nil
+--- a/pkg/simulator/simulator.go
++++ b/pkg/simulator/simulator.go
+@@ -87,6 +87,25 @@
+ 	return simcfg, gcsl, nil
+ }
+ 
++// Keep the stream constructor shared between the ensemble and its first
++// reproducible control sample. The second PCG seed is part of the pinned
++// paired-seed protocol.
++func pairedTrialGenerator(seed uint64) *mathrand.Rand {
++	return mathrand.New(mathrand.NewPCG(seed, 0x87ca5f4138712c35))
++}
++
++// FirstPairedTrialSeed returns the exact first raw seed consumed by Run.
++func FirstPairedTrialSeed(seed uint64) (uint64, error) {
++	if seed == 0 {
++		return 0, fmt.Errorf("paired sample requires a nonzero ensemble seed")
++	}
++	first := uint64(pairedTrialGenerator(seed).Int64())
++	if first == 0 {
++		return 0, fmt.Errorf("paired sample derived a zero control seed")
++	}
++	return first, nil
++}
++
+ // Run will run the simulation given number of times
+ func Run(ctx context.Context, opts Options) (*model.SimulationResult, error) {
+ 	start := time.Now()
+@@ -109,7 +128,7 @@
+ 		}
+ 	}
+ 	if opts.PairedSeed != 0 {
+-		gen := mathrand.New(mathrand.NewPCG(opts.PairedSeed, 0x87ca5f4138712c35))
++		gen := pairedTrialGenerator(opts.PairedSeed)
+ 		seeds := make([]int64, simcfg.Settings.Iterations)
+ 		for i := range seeds {
+ 			seeds[i] = gen.Int64()
+--- /dev/null
++++ b/cmd/gcsim/optimizer_paired_sample_test.go
+@@ -0,0 +1,43 @@
++package main
++
++import (
++	"os"
++	"path/filepath"
++	"testing"
++)
++
++func TestOptimizerPairedSampleValidation(t *testing.T) {
++	d := t.TempDir()
++	base := opts{optimizerPairedSample: true, pairedSeed: 254123, config: filepath.Join(d, "cfg.txt"), out: filepath.Join(d, "out.json"), sample: filepath.Join(d, "sample.json"), optimizerRoundProof: filepath.Join(d, "proof.json"), optimizerRounds: 2, optimizerFrameCap: 13080}
++	if got, err := validateOptimizerPairedSample(base, false); err != nil || got != 1042661072774438351 {
++		t.Fatalf("valid option %d %v", got, err)
++	}
++	checks := []func(*opts){
++		func(b *opts) { b.pairedSeed = 0 }, func(b *opts) { b.out = "" }, func(b *opts) { b.sample = "" }, func(b *opts) { b.optimizerRoundProof = "" }, func(b *opts) { b.optimizerRounds = 1 },
++		func(b *opts) { b.norun = true }, func(b *opts) { b.update = true }, func(b *opts) { b.serve = true }, func(b *opts) { b.substatOptim = true }, func(b *opts) { b.substatOptimFull = true },
++		func(b *opts) { b.gz = true }, func(b *opts) { b.sampleMaxDps = "max.json" }, func(b *opts) { b.sampleMinDps = "min.json" }, func(b *opts) { b.sample = b.out },
++		func(b *opts) { b.optimizerRoundProof = b.config }, func(b *opts) { b.optimizerFrameCap = -1 },
++	}
++	for i, change := range checks {
++		b := base
++		change(&b)
++		if _, err := validateOptimizerPairedSample(b, false); err == nil {
++			t.Errorf("invalid combo %d accepted", i)
++		}
++	}
++	if _, err := validateOptimizerPairedSample(base, true); err == nil {
++		t.Error("combined version request accepted")
++	}
++	legacy := opts{sample: "legacy.json", norun: true}
++	if got, err := validateOptimizerPairedSample(legacy, false); err != nil || got != 0 {
++		t.Fatalf("legacy option changed: %v %d", err, got)
++	}
++	if err := os.WriteFile(base.config, []byte("input"), 0600); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.Link(base.config, base.sample); err == nil {
++		if _, err := validateOptimizerPairedSample(base, false); err == nil {
++			t.Error("hardlink aliases accepted")
++		}
++	}
++}
+--- /dev/null
++++ b/pkg/simulator/paired_sample_seed_test.go
+@@ -0,0 +1,21 @@
++package simulator
++
++import "testing"
++
++func TestFirstPairedTrialSeedMatchesPinnedStream(t *testing.T) {
++	cases := []struct{ input, want uint64 }{
++		{1, 2035002497454490756},
++		{254123, 1042661072774438351},
++		{946373, 7901701849084411435},
++		{2147483647, 6432408044591825607},
++	}
++	for _, tc := range cases {
++		got, err := FirstPairedTrialSeed(tc.input)
++		if err != nil || got != tc.want || got != uint64(pairedTrialGenerator(tc.input).Int64()) {
++			t.Fatalf("input %d got %d (%v), want %d", tc.input, got, err, tc.want)
++		}
++	}
++	if _, err := FirstPairedTrialSeed(0); err == nil {
++		t.Fatal("zero ensemble seed accepted")
++	}
++}

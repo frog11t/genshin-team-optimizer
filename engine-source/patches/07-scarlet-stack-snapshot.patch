@@ -1,0 +1,95 @@
+--- a/internal/weapons/spear/scarletsands/scarletsands.go
++++ b/internal/weapons/spear/scarletsands/scarletsands.go
+@@ -14,8 +14,9 @@
+ )
+ 
+ type Weapon struct {
+-	stacks int
+-	Index  int
++	stacks   int
++	stackATK float64
++	Index    int
+ }
+ 
+ func (w *Weapon) SetIndex(idx int) { w.Index = idx }
+@@ -23,6 +24,21 @@
+ 
+ const skillBuff = "scarletsands-skill"
+ 
++// Each newly obtained Dream stack snapshots the holder's eligible EM. The
++// permanent conversion remains dynamic. Existing cap/refresh/ICD/field rules
++// are unchanged; an already capped refresh is not a newly gained stack.
++// KQM Evidence Vault: Staff of the Scarlet Sands Stacks Snapshot (v3.2).
++func (w *Weapon) gainStack(active bool, em, ratio float64) {
++	if !active {
++		w.stacks = 0
++		w.stackATK = 0
++	}
++	if w.stacks < 3 {
++		w.stacks++
++		w.stackATK += ratio * em
++	}
++}
++
+ func NewWeapon(c *core.Core, char *character.CharWrapper, p info.WeaponProfile) (info.Weapon, error) {
+ 	w := &Weapon{}
+ 	r := p.Refine
+@@ -73,21 +89,14 @@
+ 		}
+ 		icdCounterAdd()
+ 
+-		// reset stacks if expired
+-		if !char.StatModIsActive(skillBuff) {
+-			w.stacks = 0
+-		}
+-		if w.stacks < 3 {
+-			w.stacks++
+-		}
++		w.gainStack(char.StatModIsActive(skillBuff), char.NonExtraStat(attributes.EM), atkSkillBuff)
+ 
+ 		char.AddStatMod(character.StatMod{
+ 			Base:         modifier.NewBaseWithHitlag(skillBuff, 10*60),
+ 			AffectedStat: attributes.ATK,
+ 			Extra:        true,
+ 			Amount: func() []float64 {
+-				em := char.NonExtraStat(attributes.EM)
+-				mATK[attributes.ATK] = atkSkillBuff * em * float64(w.stacks)
++				mATK[attributes.ATK] = w.stackATK
+ 				return mATK
+ 			},
+ 		})
+--- /dev/null
++++ b/internal/weapons/spear/scarletsands/stack_snapshot_test.go
+@@ -0,0 +1,32 @@
++package scarletsands
++
++import (
++	"math"
++	"testing"
++)
++
++func TestDreamStacksSnapshotEachAcquisition(t *testing.T) {
++	for _, ratio := range []float64{0.28, 0.56} {
++		w := Weapon{}
++		expect := func(stacks int, emSum float64) {
++			t.Helper()
++			if w.stacks != stacks || math.Abs(w.stackATK-emSum*ratio) > 1e-9 {
++				t.Fatalf("ratio %f: got stacks=%d atk=%f, want stacks=%d atk=%f", ratio, w.stacks, w.stackATK, stacks, emSum*ratio)
++			}
++		}
++		w.gainStack(false, 300, ratio)
++		expect(1, 300)
++		// EM changes without another hit: the old stack remains 300 EM.
++		expect(1, 300)
++		w.gainStack(true, 250, ratio)
++		expect(2, 550)
++		w.gainStack(true, 500, ratio)
++		expect(3, 1050)
++		// Existing full-stack refresh must not recompute previously gained
++		// stacks from today's EM; preserve the existing duration refresh.
++		w.gainStack(true, 700, ratio)
++		expect(3, 1050)
++		w.gainStack(false, 200, ratio)
++		expect(1, 200)
++	}
++}

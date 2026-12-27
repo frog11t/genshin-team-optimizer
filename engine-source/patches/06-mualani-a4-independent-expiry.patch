@@ -1,0 +1,106 @@
+--- a/internal/characters/mualani/mualani.go
++++ b/internal/characters/mualani/mualani.go
+@@ -18,8 +18,7 @@
+ 	nightsoulSrc   int
+ 	momentumStacks int
+ 	momentumSrc    int
+-	a4Stacks       int
+-	a4Expiry       int
++	a4Expiries     [3]int
+ 	c1Done         bool
+ 
+ 	a1Count int
+--- a/internal/characters/mualani/asc.go
++++ b/internal/characters/mualani/asc.go
+@@ -39,10 +39,34 @@
+ 		return
+ 	}
+ 	c.Core.Events.Subscribe(event.OnNightsoulBurst, func(args ...any) {
+-		if c.Core.F >= c.a4Expiry {
+-			c.a4Stacks = 0
+-		}
+-		c.a4Stacks = min(c.a4Stacks+1, 3)
+-		c.a4Expiry = c.Core.F + 20*60
++		c.a4Gain(c.Core.F)
+ 	}, "maulani-a4-nightsoul")
+ }
++
++// An Exploits stack lasts for 20s independently of later grants.
++// Source: KQM Mualani Quick Guide, Ascension 4.
++// At capacity reuse only the oldest slot; never refresh the other stacks.
++func (c *char) a4Gain(frame int) {
++	idx := 0
++	for i, expiry := range c.a4Expiries {
++		if expiry <= frame {
++			c.a4Expiries[i] = frame + 20*60
++			return
++		}
++		if expiry < c.a4Expiries[idx] {
++			idx = i
++		}
++	}
++	c.a4Expiries[idx] = frame + 20*60
++}
++
++func (c *char) a4Consume(frame int) int {
++	stacks := 0
++	for _, expiry := range c.a4Expiries {
++		if expiry > frame {
++			stacks++
++		}
++	}
++	c.a4Expiries = [3]int{}
++	return stacks
++}
+--- a/internal/characters/mualani/burst.go
++++ b/internal/characters/mualani/burst.go
+@@ -44,11 +44,7 @@
+ 
+ 	// snapshot at bullet creation
+ 	var snap info.Snapshot
+-	stacks := c.a4Stacks
+-	if c.Core.F >= c.a4Expiry {
+-		stacks = 0
+-	}
+-	c.a4Stacks = 0
++	stacks := c.a4Consume(c.Core.F)
+ 	c.QueueCharTask(func() {
+ 		snap = c.Snapshot(&ai)
+ 		c.Core.Tasks.Add(func() {
+--- /dev/null
++++ b/internal/characters/mualani/a4_test.go
+@@ -0,0 +1,34 @@
++package mualani
++
++import "testing"
++
++func TestExploitStacksExpireIndependently(t *testing.T) {
++	c := char{}
++	c.a4Gain(12)
++	c.a4Gain(1101)
++	if got := c.a4Consume(1280); got != 1 {
++		t.Fatalf("expired first stack: got %d want 1", got)
++	}
++	if got := c.a4Consume(1281); got != 0 {
++		t.Fatalf("burst must clear all stacks: got %d", got)
++	}
++}
++
++func TestExploitStackBounds(t *testing.T) {
++	for _, tc := range []struct{ frame, want int }{{1199, 2}, {1200, 1}, {1800, 0}} {
++		c := char{}
++		c.a4Gain(0)
++		c.a4Gain(600)
++		if got := c.a4Consume(tc.frame); got != tc.want {
++			t.Errorf("frame %d: got %d want %d", tc.frame, got, tc.want)
++		}
++	}
++	c := char{}
++	c.a4Gain(0)
++	c.a4Gain(100)
++	c.a4Gain(200)
++	c.a4Gain(300)
++	if got := c.a4Consume(1199); got != 3 {
++		t.Errorf("cap got %d", got)
++	}
++}

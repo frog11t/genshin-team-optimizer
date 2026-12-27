@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.1.8-beta
+- Faster parallel simulation, gear selection, and conditional rotation checks with adaptive worker limits and bounded repeat-calculation caching.
+- Fixed additional inventory import, equipment selection, history, UI and native combat calculation bugs.
+- Preserved the 2 GiB RAM start requirement and verified deterministic DPS and equipment results on the tested cases.
+
 ## v0.1.7-beta
 - Added source-backed rotations and improved team, weapon and artifact search.
 - Fixed verified character, constellation, energy and damage calculation bugs.

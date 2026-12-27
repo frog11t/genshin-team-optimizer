@@ -31,7 +31,34 @@ export function withRequiredBurstCadence(body,required,actors,roundLimit){
 // This is an audited named-source correction, not inference from arbitrary
 // source/custom scripts. Source: https://db.kqm.gg/db/RbwfzgQmJp6q
 const ittoBody='if i { xilonen skill,attack:2;} xilonen burst;furina skill,dash,burst;yelan burst,attack,skill,attack;xilonen skill,attack:2;aratakiitto attack,burst[prestack=1],attack,skill,attack:2,charge:5,dash,attack:3,charge:4,skill[travel=0],charge;delay(21);'
+const kokomiBody='furina attack,skill,dash;fischl attack,skill;sangonomiyakokomi attack,skill,dash;furina attack,burst;durin skill,skill,burst;fischl attack:2,burst;sangonomiyakokomi attack,burst,attack:3,dash,attack:3,dash,attack:3,walk,attack:3,dash,attack:3,dash,attack:3,dash;'
+const lisaBody='nahida skill;if i > 0 && .nahida.burst.ready { nahida burst;} else { nahida attack,charge;} furina skill,dash,burst;baizhu skill,attack,burst;lisa attack,burst,attack,charge,attack:1,charge,attack:1,charge;baizhu skill,attack;lisa attack,skill[hold=1],charge;'
+const charlotteBody='furina skill,dash,burst;shenhe skill,burst;rosaria skill,burst;charlotte burst,skill[hold=1],attack:2;rosaria skill;shenhe skill,attack;charlotte attack:3,dash,attack:3,dash,attack:3;rosaria skill;charlotte attack:3;'
+// Paired 26 Dec: exact sourced mandatory Q cannot be silently omitted or delayed.
+// These profiles retain all original actions, including explicit optional branches.
+const nativeAudit2612=[{"id":"source-MhJdmBjBdHGc","body":"fischl attack,skill;chevreuse burst,skill[hold=1]:3;dehya skill:2;durin burst;fischl attack:2,burst;durin skill:2;dehya burst,attack:10;durin attack,charge,dash;durin attack,charge,dash;durin attack,charge,dash;durin attack,charge,dash;","members":["Durin","Dehya","Fischl","Chevreuse"],"requiredBursts":{"Durin":1,"Dehya":1,"Fischl":1,"Chevreuse":1}},{"id":"source-DQhWHWcdbndL","body":"arlecchino skill;nicole skill,burst;xingqiu skill,dash,burst,attack;if .fischl.skill.ready { fischl attack,skill;} else { fischl attack:2,burst;} arlecchino attack:2,charge,attack:2,charge,attack:2,charge,attack:2,charge,attack:2,charge,attack:2;nicole attack:2;wait(24);arlecchino attack:2,charge,attack:2,charge,attack:2,charge,attack:3;","members":["Arlecchino","Xingqiu","Fischl","Nicole"],"requiredBursts":{"Nicole":1,"Xingqiu":1}},{"id":"source-7jbngGwKWzTT","body":"arlecchino skill;bennett burst;if .fischl.skill.ready { fischl attack,skill;} else { fischl attack:2,burst;} bennett skill,attack;sucrose attack,skill,dash;if .sucrose.burst.ready { sucrose burst;} else { sucrose attack;} arlecchino attack,charge,attack:3,dash,attack:3,dash,attack:3,dash,attack:3,dash,attack:3,dash,attack:3;","members":["Arlecchino","Sucrose","Bennett","Fischl"],"requiredBursts":{"Bennett":1}},{"id":"source-LHBQcwRFfTLG","body":"if i==0 { zhongli skill[hold=1],dash;} chiori skill:2;rosaria skill,burst;if .fischl.skill.ready { fischl attack,skill;} else { fischl attack:2,burst;} zhongli attack:5,dash,attack:5,dash,attack:5;rosaria skill;zhongli attack:5,skill[hold=1],dash;if .chiori.burst.ready { chiori burst;} else { zhongli attack:4;}","members":["Zhongli","Chiori","Rosaria","Fischl"],"requiredBursts":{"Rosaria":1}}]
 export function withAuditedBurstCadence(profile){
+ const exactNative=nativeAudit2612.find(r=>profile?.kind==='curated'&&profile.id===r.id&&typeof profile.body==='string'&&profile.body.trim()===r.body&&profile.members?.join('/')===r.members.join('/'))
+ if(exactNative)return {...profile,requiredBursts:{...profile.requiredBursts,...exactNative.requiredBursts}}
+
+ // Exact hard-cast Charlotte source: all four actors always Q per loop.
+ // Native cap was triggered by Charlotte short energy at the unguarded Q.
+ if(profile?.kind==='curated'&&profile.id==='source-CHCPDFttfNQM'&&typeof profile.body==='string'&&profile.body.trim()===charlotteBody&&
+    profile.members?.join('/')==='Charlotte/Furina/Shenhe/Rosaria')
+  return {...profile,requiredBursts:{Charlotte:1,Furina:1,Shenhe:1,Rosaria:1}}
+
+ // The exact Lisa source has hard Q for Furina, Baizhu and Lisa, but
+ // explicitly guards Nahida's Q. Keep her optional cadence unchanged.
+ if(profile?.kind==='curated'&&profile.id==='source-qFjwtWFtWhhK'&&typeof profile.body==='string'&&profile.body.trim()===lisaBody&&
+    profile.members?.join('/')==='Lisa/Furina/Nahida/Baizhu')
+  return {...profile,requiredBursts:{Lisa:1,Furina:1,Baizhu:1}}
+
+ // Exact community source hard-casts all four Bursts. Preserve its body;
+ // native Fischl energy cap now triggers the existing bounded gear retry.
+ if(profile?.kind==='curated'&&profile.id==='source-KgBBtLDhWt9m'&&typeof profile.body==='string'&&profile.body.trim()===kokomiBody&&
+    profile.members?.join('/')==='SangonomiyaKokomi/Furina/Fischl/Durin')
+  return {...profile,requiredBursts:{SangonomiyaKokomi:1,Furina:1,Fischl:1,Durin:1}}
+
  if(profile?.kind!=='curated'||profile.id!=='source-RbwfzgQmJp6q'||typeof profile.body!=='string'||profile.body.trim()!==ittoBody||
   profile.members?.join('/')!=='AratakiItto/Xilonen/Furina/Yelan')return profile
  return {...profile,requiredBursts:{AratakiItto:1,Xilonen:1,Furina:1,Yelan:1}}

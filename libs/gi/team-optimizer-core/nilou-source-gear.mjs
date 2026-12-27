@@ -1,5 +1,6 @@
 import {indexOwnedPhysicalItems} from './physical-inventory-index.mjs'
 import {weaponDataIssue} from './gear-inventory-validation.mjs'
+import {checkAssignment,gearKey} from './equipped-baseline.mjs'
 
 // Exact KQM Nilou/Kokomi/Lauma/Nahida 2E route. Its three mandatory
 // Bursts may fail ordinary gearing at four rounds. Use Kokomi's source-
@@ -34,6 +35,19 @@ export function proposeNilouSourceGear(inventory,members,searchGear,{options={}}
  const gearProfiles=Object.fromEntries(order.map(k=>[k,{...options.profiles?.[k],...profiles[k],
   weights:{...options.profiles?.[k]?.weights,...profiles[k].weights},
   mainStats:{...options.profiles?.[k]?.mainStats,...profiles[k].mainStats}}]))
- return (searchGear(inventory,order,{...options,fixedWeapons,profiles:gearProfiles,seedLayouts:false,maxBuilds:2,teamBuilds:2,limit:2,beamWidth:16})?.builds??[])
+ const drafts=(searchGear(inventory,order,{...options,fixedWeapons,profiles:gearProfiles,seedLayouts:false,maxBuilds:2,teamBuilds:2,limit:2,beamWidth:16})?.builds??[])
   .slice(0,2).map(x=>({...x,gearSource:'nilou-source-energy'}))
+ // Soft set preference is not a guarantee: a larger owned pool can crowd
+ // the team's only 4pc Deepwood holder out of the high-ER beam. Reserve
+ // one separate legal Nahida 4pc challenger on this exact Bloom roster.
+ if(drafts.some(d=>!checkAssignment(d.assignments,members).length)&&!drafts.some(d=>members.some(k=>(d.assignments?.[k]?.sets?.DeepwoodMemories??0)>=4))&&
+    (!options.requiredSets?.Nahida||options.requiredSets.Nahida==='DeepwoodMemories')){
+  const deepwood=(searchGear(inventory,order,{...options,fixedWeapons,profiles:gearProfiles,seedLayouts:false,maxBuilds:1,teamBuilds:1,limit:1,beamWidth:16,
+    requiredSets:{...options.requiredSets,Nahida:'DeepwoodMemories'}})?.builds??[])[0]
+  if(deepwood&&(deepwood.assignments?.Nahida?.sets?.DeepwoodMemories??0)>=4&&
+     !checkAssignment(deepwood.assignments,members).length&&
+     !drafts.some(d=>gearKey(d.assignments,members)===gearKey(deepwood.assignments,members)))
+    drafts.push({...deepwood,gearSource:'nilou-source-deepwood-reserve'})
+ }
+ return drafts
 }

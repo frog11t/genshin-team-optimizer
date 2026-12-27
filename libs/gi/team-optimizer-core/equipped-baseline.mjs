@@ -1,3 +1,4 @@
+import {samePhysicalOwner} from './physical-item-owner.mjs'
 // Exact equipped loadouts are read from GOOD item locations, not inferred from set names.
 export const EQUIPPED_SLOTS=Object.freeze(['flower','plume','sands','goblet','circlet'])
 const issue=(kind,member=null,slot=null,count=null,id=null)=>({kind,member,slot,count,id})
@@ -18,11 +19,11 @@ export function readEquipped(inventory,members){
   if(general.length)return {available:false,assignments:{},issues:general}
   const assignments=Object.create(null), issues=[]
   for(const c of members){
-    const weapons=w.items.filter(x=>x.location===c)
+    const weapons=w.items.filter(x=>samePhysicalOwner(x.location,c))
     if(weapons.length!==1)issues.push(issue('weapon-count',c,null,weapons.length))
     const pieces=Object.create(null)
     for(const slot of EQUIPPED_SLOTS){
-      const rows=a.items.filter(x=>x.location===c&&x.slotKey===slot)
+      const rows=a.items.filter(x=>samePhysicalOwner(x.location,c)&&x.slotKey===slot)
       if(rows.length!==1){issues.push(issue('artifact-count',c,slot,rows.length));continue}
       pieces[slot]=rows[0]
     }

@@ -1,3 +1,4 @@
+import {samePhysicalOwner,hasPhysicalOwner} from './physical-item-owner.mjs'
 import {artifactDataIssue,weaponDataIssue} from './gear-inventory-validation.mjs'
 import {weightedArtifactRv} from './rv-prior.mjs'
 import {gearMetadata,gearRoleProfile,weaponCatalogType,weaponPreviewScore} from './gear-profile-registry.mjs'
@@ -112,7 +113,7 @@ function role(char,team,good,o,weapons) {
  const base=keep?(expanded?{...generated,...prior,usefulKeys:Object.keys(prior.weights).filter(k=>['atk_','hp_','def_','critRate_','critDMG_','eleMas','enerRech_'].includes(k)&&prior.weights[k]>.05)}:prior):generated??{}
  let known=custom.weaponType??lookup(o.characterWeaponTypes,char)??base.weaponType??incl?.weaponType??lookup(ENGINE_CHARACTER_WEAPONS,char)??charKinds[char.toLowerCase()]??(char.startsWith('Traveler')?'sword':undefined)
  // An equipped recognized item can identify an unknown character's class.
- if(!known){for(const w of weapons)if(w.location===char){known=lookup(o.weaponTypes,w.key)??w.weaponType??weaponCatalogType(w.key)??weaponKinds[w.key?.toLowerCase()]; if(known)break}}
+ if(!known){for(const w of weapons)if(samePhysicalOwner(w.location,char)){known=lookup(o.weaponTypes,w.key)??w.weaponType??weaponCatalogType(w.key)??weaponKinds[w.key?.toLowerCase()]; if(known)break}}
  const norole=expanded?(!keep&&(!generated||generated.fallback)&&!custom.sets&&!custom.weights):!prior&&!custom.sets&&!custom.weights
  const r={...base,...custom,weaponType:classOf(known),weights:{...(base.weights??atk),...custom.weights}, mainStats:{...defaultStats,...(base.mainStats??{}),...custom.mainStats}, sets:custom.sets??base.sets??[],weapons:custom.weapons??base.weapons??[],norole}
  // Explicit caller main-stat restrictions override advisory preferences.
@@ -156,12 +157,60 @@ function frontier(groups,limit){
  return r.sort(byScore)
 }
 function eligible(x,c,o){
- if(o.allowBorrow===false&&x.location&&x.location!==c)return false
- if(o.respectLocks&&x.lock&&x.location!==c)return false
- if(x.location&&x.location!==c&&o.protectedCharacters?.includes(x.location))return false
+ if(o.allowBorrow===false&&x.location&&!samePhysicalOwner(x.location,c))return false
+ if(o.respectLocks&&x.lock&&!samePhysicalOwner(x.location,c))return false
+ if(x.location&&!samePhysicalOwner(x.location,c)&&hasPhysicalOwner(o.protectedCharacters,x.location))return false
  return true
 }
-function armorOptions(c,r,prepared,o,ban,fullRanking=false){
+// Repeated authored rosters often have identical per-member gear profiles.
+ // Cache only in the existing per-request immutable inventory preparation;
+ // never a global inventory cache, and never a constrained recovery scan.
+ const ARMOR_MEMO_LIMIT=160
+ const stringList=a=>Array.isArray(a)&&a.every(x=>typeof x==='string')
+ function armorMemoKey(c,r,o,ban,fullRanking){
+  if(ban||fullRanking||lookup(o.rvWeights,c)||Object.keys(lookup(o.fixedArtifacts,c)??{}).length||
+     !r.weights||Object.values(r.weights).some(x=>!Number.isFinite(x))||!stringList(r.sets)||
+     !r.mainStats||Object.values(r.mainStats).some(x=>!stringList(x)))return null
+  const forced=lookup(o.requiredSets,c),uncredited=lookup(o.uncreditedSetsByCharacter,c)??[]
+  const protectedChars=o.protectedCharacters??[]
+  if(forced!=null&&typeof forced!=='string'&&!stringList(forced)||!stringList(uncredited)||!stringList(protectedChars))return null
+  return JSON.stringify([c,r.weights,r.mainStats,r.sets,!!r.softMains,forced,uncredited,!!o.deepwoodUseful,
+   o.slotWidth,o.partialWidth,o.artLimit,o.allowBorrow===false,!!o.respectLocks,protectedChars,[...(o._emptySlots??[])]])
+ }
+ // Armor choice objects keep maps of physical item records from the immutable
+ // prepared inventory. Copy mutable containers so a result card or test can
+ // never corrupt a future roster's cached shortlist.
+ const copyArmorChoices=rows=>rows.map(a=>({...a,artifactIds:[...a.artifactIds],artifacts:{...a.artifacts},sets:{...a.sets},stats:{...a.stats}}))
+ function armorOptions(c,r,prepared,o,ban,fullRanking=false){
+  const cache=prepared.armorMemo,key=cache&&armorMemoKey(c,r,o,ban,fullRanking)
+  if(!key)return computeArmorOptions(c,r,prepared,o,ban,fullRanking)
+  const prior=cache.get(key)
+  if(prior){
+   cache.delete(key);cache.set(key,prior)
+   return copyArmorChoices(prior)
+  }
+  const result=computeArmorOptions(c,r,prepared,o,ban,fullRanking)
+  if(cache.size>=ARMOR_MEMO_LIMIT)cache.delete(cache.keys().next().value)
+  cache.set(key,copyArmorChoices(result))
+  return result
+ }
+ // Banned-item recovery and fixed-gear scans still share the same
+ // deterministic raw-stat priorities. Cache that pure number independently
+ // of ownership/set/ban filtering. No RV or nonfinite custom score is cached.
+ const ARTIFACT_SCORE_MEMO_LIMIT=96
+ function artifactScoreMemo(c,r,prepared,o){
+  const cache=prepared.artifactScoreMemo
+  if(!cache||lookup(o.rvWeights,c)||!r.weights||Object.values(r.weights).some(x=>!Number.isFinite(x))||
+     !r.mainStats||Object.values(r.mainStats).some(x=>!stringList(x)))return null
+  const key=JSON.stringify([r.weights,r.mainStats,!!r.softMains])
+  let scores=cache.get(key)
+  if(scores){cache.delete(key);cache.set(key,scores);return scores}
+  scores=new Float64Array(prepared.parsed.length);scores.fill(NaN)
+  if(cache.size>=ARTIFACT_SCORE_MEMO_LIMIT)cache.delete(cache.keys().next().value)
+  cache.set(key,scores)
+  return scores
+ }
+ function computeArmorOptions(c,r,prepared,o,ban,fullRanking=false){
  const {parsed}=prepared
  const {slotWidth,partialWidth,artLimit}=o;const pools=SLOTS.map(()=>[])
  const forced=lookup(o.requiredSets,c)
@@ -184,6 +233,7 @@ function armorOptions(c,r,prepared,o,ban,fullRanking=false){
   if(p.length>slotWidth)p.pop()
  }
  const fixed=lookup(o.fixedArtifacts,c)??{}
+ const scoreMemo=artifactScoreMemo(c,r,prepared,o)
  // A fully pinned loadout can only use the five physical IDs named here.
  // Retain input order (including exact-score tie breaks), normal filters,
  // and the old full-inventory scan for partial or unconstrained loadouts.
@@ -195,12 +245,16 @@ function armorOptions(c,r,prepared,o,ban,fullRanking=false){
   const a=b.a,i=b.slot
   if(ban?.has(a.id)||!eligible(a,c,o)||!slotAllowed(a,SLOTS[i],r))continue
   if(fixed[SLOTS[i]]!=null&&String(fixed[SLOTS[i]])!==a.id)continue
-  const weighted=weightedArtifactRv(a,lookup(o.rvWeights,c),o.rvCache)
-  // Only substats switch to calibrated RV. Legal main stats, sets, item
-  // ownership/lock constraints and fallback gear paths remain unchanged.
-  const preferred=r.mainStats[SLOTS[i]]
-  const mainFit=r.softMains&&i>=2&&preferred?.length?(preferred.includes(a.mainStatKey)?7:-12):0
-  const score=mainFit+(weighted===null?dot(b.s,r.weights):b.main*(lookup(r.weights,a.mainStatKey)??0)+weighted/10)
+  let score=scoreMemo?.[b.order]
+  if(!Number.isFinite(score)){
+   const weighted=weightedArtifactRv(a,lookup(o.rvWeights,c),o.rvCache)
+   // Only substats switch to calibrated RV. Legal main stats, sets, item
+   // ownership/lock constraints and fallback gear paths remain unchanged.
+   const preferred=r.mainStats[SLOTS[i]]
+   const mainFit=r.softMains&&i>=2&&preferred?.length?(preferred.includes(a.mainStatKey)?7:-12):0
+   score=mainFit+(weighted===null?dot(b.s,r.weights):b.main*(lookup(r.weights,a.mainStatKey)??0)+weighted/10)
+   if(scoreMemo&&Number.isFinite(score))scoreMemo[b.order]=score
+  }
   const v={a,s:b.s,exact:b.exact,score}
   if(fullRanking){pools[i].push(v);continue}
   // Preserve the legacy comparator for non-finite custom weights.
@@ -285,18 +339,69 @@ function personal(arts,ws,o){
  }
  return frontier([...groups.values()].map(a=>a.sort(byScore)),o.personalLimit)
 }
-function extend(a,c,b,o){
- const realArtifacts=b.artifactIds.filter(id=>id!==null)
- if(a.weaponIds.includes(b.weaponId)||realArtifacts.some(id=>a.artifactIds.includes(id)))return null
- const index=o.team.indexOf(c), active=b.active
- let add=b.score*(index===0?1.3:1)
- // Avoid repeatedly valuing nonstacking team sets as additional copies. Still legal to equip repeats.
- if(armorSets.has(active)&&a.actives.includes(active))add-=90
- const profile=lookup(o.profileByCharacter,c)
- const assignment=profile?{...b,roleProfile:profile}:b
- const next={assignments:{...a.assignments,[c]:assignment},weaponIds:[...a.weaponIds,b.weaponId],artifactIds:[...a.artifactIds,...realArtifacts],score:a.score+add,actives:[...a.actives,active],scoreType:'heuristic'}
- return next
+// Expansion only needs scores, physical occupancy, and set pattern. Defer
+// constructing full assignment containers until the bounded frontier selects
+// them. Compute repeated per-parent and per-choice data once per beam step.
+function prepareExtensionParent(a){
+ return {a, weaponSet:new Set(a.weaponIds), artifactSet:new Set(a.artifactIds),
+  weaponPrefix:JSON.stringify(a.weaponIds).slice(1,-1),artifactPrefix:JSON.stringify(a.artifactIds).slice(1,-1),groups:new Map()}
 }
+function prepareExtensionChoice(b){
+ const realArtifacts=b.artifactIds.filter(id=>id!==null)
+ return {b,realArtifacts,weaponJson:JSON.stringify(b.weaponId),artifactsJson:JSON.stringify(realArtifacts).slice(1,-1)}
+}
+function extendPrepared(parent,candidate,scale){
+ const {a,weaponSet,artifactSet,groups}=parent,{b,realArtifacts}=candidate
+ if(weaponSet.has(b.weaponId)||realArtifacts.some(id=>artifactSet.has(id)))return null
+ const active=b.active
+ let add=b.score*scale
+ // Avoid repeatedly valuing nonstacking sets; repeated gear remains legal.
+ if(armorSets.has(active)&&a.actives.includes(active))add-=90
+ let groupKey=groups.get(active)
+ if(groupKey===undefined){groupKey=JSON.stringify([...a.actives,active]);groups.set(active,groupKey)}
+ return {parent,candidate,score:a.score+add,groupKey}
+}
+function materializeExtension(x,c,profile){
+ const {parent:{a},candidate:{b,realArtifacts},score}=x
+ const assignment=profile?{...b,roleProfile:profile}:b
+ return {assignments:{...a.assignments,[c]:assignment},weaponIds:[...a.weaponIds,b.weaponId],artifactIds:[...a.artifactIds,...realArtifacts],score,actives:[...a.actives,b.active],scoreType:'heuristic',key:x.key}
+}
+// IDs are all normalized strings; joining serialized array interiors with
+// commas reproduces JSON.stringify([...weaponIds,...artifactIds]) exactly,
+// even for escaped IDs, separators, and a partial-artifact recovery build.
+function extensionPhysicalKey(x){
+ if(x.key!==undefined)return x.key
+ const {parent:{weaponPrefix,artifactPrefix},candidate:{weaponJson,artifactsJson}}=x
+ return x.key='['+(weaponPrefix?weaponPrefix+',':'')+weaponJson+(artifactPrefix?','+artifactPrefix:'')+(artifactsJson?','+artifactsJson:'')+']'
+}
+// The normal frontier visits the best remaining distinct item of each group
+// in stable group rounds, up to one global beam width. Generate those exact
+// individual entries lazily, not up to a full beam width for every group.
+// Sorting the score lists (including nonfinite comparator behavior) is
+// unchanged. Per-group duplicates still consume no group slot; cross-group
+// duplicates consume their original group slot but no global result slot.
+function extensionFrontier(groups,limit){
+ const active=Array.from(groups.values(),rows=>({rows:rows.sort(byScore),cursor:0,count:0,seen:new Set()}))
+ active.sort((a,b)=>byScore(a.rows[0],b.rows[0]))
+ const result=[],seen=new Set()
+ while(result.length<limit){
+  let any=false
+  for(const g of active){
+   if(g.count>=limit)continue
+   while(g.cursor<g.rows.length){
+    const v=g.rows[g.cursor++],key=extensionPhysicalKey(v)
+    if(g.seen.has(key))continue
+    g.count++;g.seen.add(key);any=true
+    if(!seen.has(key)){seen.add(key);result.push(v)}
+    break
+   }
+   if(result.length===limit)break
+  }
+  if(!any)break
+ }
+ return result.sort(byScore)
+}
+
 function prepareGearInventory(good,o){
  // Per-job cache; the inventory is immutable during the job.
  const cache=o._gearPreparation,use=cache instanceof WeakMap&&!o.mainStatTable&&!o.mainStatValue
@@ -313,7 +418,7 @@ function prepareGearInventory(good,o){
   parsed.push({a,slot:SLOTS.indexOf(a.slotKey),order:parsed.length,...stat(a,o)})
  }
  let artifactById
- const result={weapons,parsed,skippedArtifacts,skippedWeapons:good.weapons.length-weapons.length,
+ const result={weapons,parsed,skippedArtifacts,skippedWeapons:good.weapons.length-weapons.length,...(use?{armorMemo:new Map(),artifactScoreMemo:new Map()}:{}),
   get artifactById(){return artifactById??=new Map(parsed.map(row=>[row.a.id,row]))}}
  levels?.set(min,result)
  return result
@@ -425,18 +530,19 @@ export function searchGear(good,team,options={}){
  setup.sort((a,b)=>a.choices.length-b.choices.length)
  let beam=[{assignments:{},weaponIds:[],artifactIds:[],actives:[],score:0}]
  for(const {c,r,choices} of setup){
-  const groups=new Map()
-  const push=b=>{if(!b)return;stats.expanded++;const k=JSON.stringify(b.actives);let g=groups.get(k);if(!g)groups.set(k,g=[]);g.push(b)}
+  const groups=new Map(),scale=o.team[0]===c?1.3:1,profile=lookup(o.profileByCharacter,c)
+  const preparedChoices=choices.map(prepareExtensionChoice)
+  const push=b=>{if(!b)return;stats.expanded++;let g=groups.get(b.groupKey);if(!g)groups.set(b.groupKey,g=[]);g.push(b)}
   for(const a of beam){
+   const parent=prepareExtensionParent(a)
    let found=0
-   for(const b of choices){const x=extend(a,c,b,o);if(x){push(x);found++}}
+   for(const b of preparedChoices){const x=extendPrepared(parent,b,scale);if(x){push(x);found++}}
    // Recover if a short candidate list was monopolized by earlier party members.
-   if(!found){const as=armorOptions(c,r,prepared,o,new Set(a.artifactIds));const ws=weaponOptions(c,r,weapons,o,new Set(a.weaponIds));for(const b of personal(as,ws,o).slice(0,4))push(extend(a,c,b,o))}
+   if(!found){const as=armorOptions(c,r,prepared,o,new Set(a.artifactIds));const ws=weaponOptions(c,r,weapons,o,new Set(a.weaponIds));for(const b of personal(as,ws,o).slice(0,4))push(extendPrepared(parent,prepareExtensionChoice(b),scale))}
   }
   if(!groups.size)return fail('В пределах лимита поиска не найдено распределение без общих предметов.')
   // Scores alone sort each group. Only candidates actually visited by distinctSorted need a physical key.
-  const physicalKey=b=>b.key??=JSON.stringify([...b.weaponIds,...b.artifactIds])
-  beam=frontier([...groups.values()].map(g=>distinctSorted(g,physicalKey,o.beamWidth)),o.beamWidth)
+  beam=extensionFrontier(groups,o.beamWidth).map(x=>materializeExtension(x,c,profile))
  }
  let builds=beam.slice(0,o.maxBuilds).map(({assignments,score,scoreType})=>({assignments,score,scoreType}))
  // Independent section: reserve shortlist slots for compatible complete support set
@@ -505,6 +611,11 @@ export function searchGear(good,team,options={}){
     Nicole:{sets:['CelestialGift'],weights:{enerRech_:2.5,atk_:1.25,critRate_:1.7,critDMG_:.3},mainStats:{sands:['enerRech_'],goblet:['atk_'],circlet:['critRate_','atk_']},weapons:['FavoniusCodex','ReliquaryOfTruth']},
     Bennett:{sets:['NoblesseOblige'],weights:{enerRech_:2,critRate_:1.6,hp_:.3},mainStats:{sands:['enerRech_'],circlet:['critRate_','hp_','heal_']},weapons:['FavoniusSword','SkywardBlade']}
    }
+  }else if(team[0]==='AratakiItto'&&hasAll('Gorou','Albedo','Zhongli')){
+   // KQM exact Itto/Gorou/Albedo/Zhongli route needs repeated Itto Q.
+   // The ordinary shortlist remains first; try one owned higher-ER package
+   // without hard-locking mains/sets or touching the actual rotation.
+   erProfiles=Object.fromEntries(team.map(k=>[k,{weights:{enerRech_:2.5}}]))
   }else if(team[0]==='Yelan'&&hasAll('Xianyun','Furina')&&(hasAll('Fischl')||hasAll('Xingqiu'))){
    // KQM Xianyun needs much more ER as the sole Anemo. Favonius and
    // ER sands are alternatives, not hard requirements for all builds.

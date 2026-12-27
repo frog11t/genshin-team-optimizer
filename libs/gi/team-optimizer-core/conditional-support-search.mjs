@@ -1,3 +1,4 @@
+import {samePhysicalOwner,hasPhysicalOwner} from './physical-item-owner.mjs'
 // Diagnostic-only lane for authored sources requiring an ally constellation
 // higher than the imported account. Never changes the account or feeds scores
 // back into valid search, other-carry ranking, gear comparisons or history.
@@ -35,8 +36,8 @@ function checkMetadata(profile,owned,carry,members){
 
 function validAssignment(assignments,members,options,wp,art){
  if(checkAssignment(assignments,members).length)return false
- const canUse=(item,c)=>item&&!(options.respectLocks&&item.lock&&item.location!==c)&&
-   !(item.location&&item.location!==c&&(options.allowBorrow===false||options.protectedCharacters?.includes(item.location)))
+ const canUse=(item,c)=>item&&!(options.respectLocks&&item.lock&&!samePhysicalOwner(item.location,c))&&
+   !(item.location&&!samePhysicalOwner(item.location,c)&&(options.allowBorrow===false||hasPhysicalOwner(options.protectedCharacters,item.location)))
  return members.every(c=>{
    const a=assignments[c],w=wp.get(String(a.weaponId))
    if(!canUse(w,c)||weaponDataIssue(w)||a.weapon?.key!==w.key||
@@ -57,7 +58,7 @@ const outputRow=(members,assignments,rotation,meta,simulation)=>({
 
 /** A bounded lane independent of ordinary teams, allowing conditional-only rosters. */
 export async function conditionalSupportSearch({b,gearInventory,searchGear,gearOptions,sim,executable,fixedSeed,strictFinalEvidence,
-  signal,progress=()=>{},registry={conditionalSourcedRosters,conditionalBuiltinRotations}}){
+  signal,progress=()=>{},parallel=async(values,fn)=>{const rows=[];for(const v of values)rows.push(await fn(v));return rows},registry={conditionalSourcedRosters,conditionalBuiltinRotations}}){
  const rows=[],meta={conditionalProfiles:0,conditionalComputed:0,conditionalScreened:0,conditionalConfirmAttempts:0,conditionalTruncated:false,conditionalUncomputed:0}
  if(b.customRotation)return {rows,meta}
  const owned=new Map(b.inventory.characters.map(c=>[c.key,c.constellation??0])),excluded=new Set(b.excluded)
@@ -111,7 +112,8 @@ export async function conditionalSupportSearch({b,gearInventory,searchGear,gearO
  }
  const selected=sources.slice(0,CAP)
  progress(0,selected.length)
- for(const [i,{members,profile,info,group}] of selected.entries()){
+ let done=0
+ async function measure({members,profile,info,group}){
   signal?.throwIfAborted()
   const mandatory=Object.values(profile.requiredBursts??{}).some(n=>Number.isFinite(n)&&n>0)
   const roster=JSON.stringify([members[0],...members.slice(1).sort(),mandatory])
@@ -145,11 +147,11 @@ export async function conditionalSupportSearch({b,gearInventory,searchGear,gearO
    gearCache.set(roster,drafts)
   }
   if(!drafts.length){
-   rows.push(outputRow(members,null,profile,info,makeFailure(info,'Нет допустимой полной экипировки.','conditional-no-legal-gear')))
+   return outputRow(members,null,profile,info,makeFailure(info,'Нет допустимой полной экипировки.','conditional-no-legal-gear'))
   }else if(!executable){
-   rows.push(outputRow(members,drafts[0],profile,info,makeFailure(info,'Локальный движок не подключён.','conditional-engine-unavailable')))
+   return outputRow(members,drafts[0],profile,info,makeFailure(info,'Локальный движок не подключён.','conditional-engine-unavailable'))
   }else if(!strictFinalEvidence){
-   rows.push(outputRow(members,drafts[0],profile,info,makeFailure(info,'Нет движка, подтверждающего все 96 прогонов.','conditional-native-proof-unavailable')))
+   return outputRow(members,drafts[0],profile,info,makeFailure(info,'Нет движка, подтверждающего все 96 прогонов.','conditional-native-proof-unavailable'))
   }else{
    const screens=[]
    for(const assignments of drafts){
@@ -162,14 +164,19 @@ export async function conditionalSupportSearch({b,gearInventory,searchGear,gearO
    if(viable.length){
     const a=viable[0].assignments
     const final=await diagnostic(members,a,profile,info,96);meta.conditionalConfirmAttempts++
-    rows.push(outputRow(members,a,profile,info,final))
     if(final.diagnostic.supported)meta.conditionalComputed++
+    return outputRow(members,a,profile,info,final)
    }else{
     const {assignments,measurement}=screens[0]
-    rows.push(outputRow(members,assignments,profile,info,measurement))
+    return outputRow(members,assignments,profile,info,measurement)
    }
   }
-  progress(i+1,selected.length)
  }
+ const measured=await parallel(selected,async entry=>{
+  const row=await measure(entry)
+  progress(++done,selected.length)
+  return row
+ })
+ rows.push(...measured)
  return {rows,meta}
 }

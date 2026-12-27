@@ -1,3 +1,5 @@
+import {mityaSucrosePrydwen,mityaSucroseMobalytics} from './sourced-mitya-sucrose.mjs'
+import {sandroneDanicaSource} from './sourced-sandrone-danica.mjs'
 import {furinaPlungeGuide} from './sourced-furina-c6.mjs'
 import {rotationBehaviorKey} from './rotation-behavior.mjs'
 // Offline catalog: independently normalized and native-checked rotation snippets.
@@ -7,6 +9,8 @@ import { ENGINE_CARRIES } from './engine-catalog.mjs'
 import {expandedPersonalCarries} from './expanded-personal-packs.mjs'
 // Specific source pages verified during the December 26 QA. Never fetch at runtime.
 const additionalVerifiedSources=new Set([
+  mityaSucrosePrydwen,mityaSucroseMobalytics,
+  sandroneDanicaSource,
   "https://gscouter.net/teams/jean-furina-yelan-fischl",
   "https://gscouter.net/teams/bennett-furina-jean-yelan",
   "https://gscouter.net/teams/jean-furina-yelan-candace",
@@ -111,6 +115,21 @@ export function builtinRotations(inventory,members,_loadout){
  const owned=ownedConstellations(inventory?.characters)
  const [carry]=members, rows=byCarry.get(carry)?.get(rosterName(members))??[]
  return rows.filter(row=>eligibleProfile(row,owned)).map(r=>builtinProfile(r,owned))
+}
+
+// A custom edit must not silently turn an explicitly selected, gated source
+// into an ordinary unqualified result. A free-standing user script (no source
+// ID) remains supported; eligible source bases and unrelated IDs are unchanged.
+export function customBaseUnmetConstellations(inventory,members,baseId){
+ if(typeof baseId!=='string'||!baseId.startsWith('source-')||!Array.isArray(members)||members.length!==4||new Set(members).size!==4)return []
+ const owned=ownedConstellations(inventory?.characters)
+ if(!owned||!members.every(k=>owned.has(k)))return []
+ const rows=byCarry.get(members[0])?.get(rosterName(members))??[]
+ // The two ready-Q variants inherit the exact authored row's gate.
+ const matches=rows.filter(r=>['source-'+r.id,'source-'+r.id+'-support-q-ready','source-'+r.id+'-oz-q-ready'].includes(baseId))
+ if(!matches.length||matches.some(r=>eligibleProfile(r,owned)))return []
+ const unmet=Object.entries(matches[0].requiresConstellations??{}).filter(([k,min])=>(owned.get(k)??0)<min)
+ return unmet.map(([character,required])=>({character,current:owned.get(character)??0,required}))
 }
 
 // A conditional source may miss ally constellation requirements ONLY. The

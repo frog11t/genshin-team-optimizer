@@ -139,3 +139,46 @@ test('mandatory-burst diagnostic reserves one distinct physical energy draft and
  assert.equal(result.meta.conditionalScreened,2);assert.equal(result.meta.conditionalConfirmAttempts,1)
  assert.equal(result.rows[0].simulation.diagnostic.supported,true)
 })
+
+test('parallel profiles preserve complete conditional output, order, exact proof and counters even when finishing out of order',async()=>{
+ const {runSearchQueue}=await import('../../libs/gi/team-optimizer-core/search-worker-policy.mjs')
+ const fresh=structuredClone(inventory),spare={...artifacts[2],id:'parallel-spare-ER',location:'',mainStatKey:'enerRech_'}
+ fresh.artifacts.push(spare)
+ const b=validateInput({...raw,inventory:fresh}),base=conditionalBuiltinRotations(b.inventory,members,null).find(x=>x.id===sourceId)
+ const energy={...normal,Vesna:{...normal.Vesna,artifactIds:normal.Vesna.artifactIds.map((x,i)=>i===2?spare.id:x),artifacts:{...normal.Vesna.artifacts,sands:spare}}}
+ const profiles=Array.from({length:4},(_,i)=>({...base,id:'source-parallel-'+i}))
+ const registry={conditionalSourcedRosters:()=>[{members}],conditionalBuiltinRotations:()=>profiles}
+ const scenario=async(parallel)=>{
+  const records=[],finished=[],progress=[],gearCalls=[],s=createSim(records),simulate=s.simulateTeam
+  s.simulateTeam=async args=>{
+   const index=Number(args.fixedProfile.id.at(-1))
+   // First profile deliberately slow; verify output source order instead of
+   // appending completion order. One final intentionally fails exact proof.
+   await new Promise(r=>setTimeout(r,index===0?8:1))
+   const result=await simulate(args)
+   if(args.iterations===96){
+    finished.push(index)
+    if(index===3)result.diagnostic.roundProof.complete=false
+   }
+   result.diagnostic.dps=args.loadout.Vesna.artifactIds[2]===spare.id?21000:20000
+   return result
+  }
+  const out=await conditionalSupportSearch({b,gearInventory:b.inventory,searchGear:(_inv,_m,o)=>{
+   gearCalls.push(o);return {builds:[{assignments:o.profiles?.Vesna?.weights?.enerRech_>=6?energy:normal}]}
+  },gearOptions:()=>({respectLocks:true}),sim:s,executable:'mock',fixedSeed:254123,strictFinalEvidence:true,registry,
+   progress:(d,t)=>progress.push([d,t]),...(parallel?{parallel:(values,fn)=>runSearchQueue(values,3,fn)}:{})})
+  return {out,finished,progress,gearCalls:gearCalls.length,records:records.slice().sort((a,b)=>a.profile.localeCompare(b.profile)||a.iterations-b.iterations)}
+ }
+ const seq=await scenario(false),par=await scenario(true)
+ assert.deepEqual(par.out,seq.out)
+ assert.deepEqual(par.progress,seq.progress)
+ assert.deepEqual(par.records,seq.records)
+ assert.equal(par.gearCalls,2);assert.equal(seq.gearCalls,2)
+ assert.notDeepEqual(par.finished,seq.finished)
+ assert.deepEqual(par.out.rows.map(r=>r.rotation.id),profiles.map(p=>p.id))
+ assert.equal(par.out.meta.conditionalScreened,8)
+ assert.equal(par.out.meta.conditionalConfirmAttempts,4)
+ assert.equal(par.out.meta.conditionalComputed,3)
+ assert.equal(par.out.rows[3].simulation.diagnostic.reasonCode,'conditional-proof-invalid')
+ assert(par.out.rows.every(r=>!r.simulation.supported&&r.simulation.dps===undefined))
+})

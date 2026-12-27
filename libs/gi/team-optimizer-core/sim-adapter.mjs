@@ -1,3 +1,4 @@
+import {nativeMeasurementKey} from './native-result-cache.mjs'
 import {normalizeSimulationDetail} from './detail-normalizer.mjs'
 import {firstPairedTrialSeed} from './paired-control-seed.mjs'
 import {verifyNativeRoundProof} from './native-round-proof.mjs'
@@ -36,7 +37,7 @@ import {ENGINE_BASE_REVISION, ENGINE_ACTORS, ENGINE_CHARACTER_WEAPONS as CTYPE, 
 const exec = promisify(execFile)
 export const MEMORY_PRESSURE='Поиск остановлен, чтобы оставить Windows запас памяти. Для запуска нужно не меньше 2 ГБ свободно. Закрой тяжёлые приложения и запусти поиск снова.'
 export const START_MEMORY_RESERVE_GIB=2
-export const RUNNING_MEMORY_RESERVE_GIB=1.5
+export const RUNNING_MEMORY_RESERVE_GIB=2
 export const hasMemoryReserve=(platform=process.platform,bytes=Math.min(freemem(),process.availableMemory?.()??Infinity),floorGiB=START_MEMORY_RESERVE_GIB)=>
   platform!=='win32'||bytes>=floorGiB*1024**3
 const memoryBlocked=()=>({supported:false,resourceBlocked:true,reason:MEMORY_PRESSURE})
@@ -411,9 +412,16 @@ export function requiredBurstEnsembleIssue(cfg,statistics,{strict=false}={}){
 }
 
 const LEGACY_ROUND_PROOF_ENGINE_REVISION=ENGINE_BASE_REVISION+'-paired-seed1-roundproof1-buffaudit1'
-export const NATIVE_ROUND_PROOF_ENGINE_REVISION=ENGINE_BASE_REVISION+'-paired-seed1-roundproof1-buffaudit4'
+const PREVIOUS_ROUND_PROOF_ENGINE_REVISION=ENGINE_BASE_REVISION+'-paired-seed1-roundproof1-buffaudit4'
+const MUALANI_ROUND_PROOF_ENGINE_REVISION=ENGINE_BASE_REVISION+'-paired-seed1-roundproof1-buffaudit5'
+export const NATIVE_ROUND_PROOF_ENGINE_REVISION=ENGINE_BASE_REVISION+'-paired-seed1-roundproof1-buffaudit6'
+// Exact audited CLI revisions implement the same strict proof protocol.
+// Keep old QA binaries usable for controlled comparisons, never accept a prefix.
+export function strictNativeRevision(revision){
+  return revision===PREVIOUS_ROUND_PROOF_ENGINE_REVISION||revision===MUALANI_ROUND_PROOF_ENGINE_REVISION||revision===NATIVE_ROUND_PROOF_ENGINE_REVISION
+}
 export async function hasNativeRoundProof(executable){
-  return (await engineRevision(executable))===NATIVE_ROUND_PROOF_ENGINE_REVISION
+  return strictNativeRevision(await engineRevision(executable))
 }
 
 // Native cap exits non-zero before writing incomplete DPS or proof. Parse
@@ -451,14 +459,22 @@ export async function simulateTeam(options={}){
    reason:diagnostic.supported?'Источник требует отсутствующего созвездия союзника; результат только диагностический.':diagnostic.reason??'Не удалось выполнить условную ротацию на текущих созвездиях.',
    ...(diagnostic.resourceBlocked?{resourceBlocked:true}:{}),diagnostic}
 }
-async function simulateNativeTeam({executable,timeoutMs=30000,audit=false,seed,signal,legacySafetyHorizon=false,requireNativeRoundProof=false,...args}={}){
+async function simulateNativeTeam({executable,timeoutMs=30000,audit=false,seed,signal,legacySafetyHorizon=false,requireNativeRoundProof=false,resultCache,...args}={}){
   const cfg=buildSimConfig(args)
   if(!cfg.supported)return cfg
   if(!executable||typeof executable!=='string')return {supported:false,reason:'Не подключён совместимый локальный gcsim; числового DPS нет.'}
-  let dir,monitor,pressure
+  let dir,monitor,pressure,cacheKey
   try{
+    signal?.throwIfAborted()
     if(!hasMemoryReserve())return memoryBlocked()
     const timeout = int(timeoutMs,100,180000,'timeoutMs')
+    const cacheFlags={seed,audit,requireNativeRoundProof,legacySafetyHorizon,timeout}
+    if(resultCache&&Number.isInteger(seed)&&strictNativeRevision(await engineRevision(executable))){
+      cacheKey=await nativeMeasurementKey(executable,cfg,cacheFlags)
+      signal?.throwIfAborted()
+      const cached=resultCache.get(cacheKey)
+      if(cached)return cached
+    }
     dir=await mkdtemp(join(tmpdir(),'go-team-simulation-'))
     const input=join(dir,'input.txt'),output=join(dir,'output.json')
     // executable is server-owner configuration, never a remote client-supplied command.
@@ -466,7 +482,7 @@ async function simulateNativeTeam({executable,timeoutMs=30000,audit=false,seed,s
     const tracePath=audit?join(dir,'sample.json'):null
     const proofPath=requireNativeRoundProof?join(dir,'proof.json'):null
     const executableRevision=(tracePath||proofPath)&&seed!==undefined?await engineRevision(executable):''
-    if(proofPath&&(!tracePath||executableRevision!==NATIVE_ROUND_PROOF_ENGINE_REVISION))
+    if(proofPath&&(!tracePath||!strictNativeRevision(executableRevision)))
       return {supported:false,profileId:cfg.profileId,reasonCode:'native-round-proof-unavailable',reason:'Нет совместимого движка для проверки всех прогонов.'}
     const frameLimit=await supportsOptimizerFrameCap(executable)?['-optimizer-frame-cap',String(cfg.roundLimit*60)]:[]
     // paired-seed1 fixes ensemble RNG, but -out combined with -sample takes a
@@ -480,7 +496,7 @@ async function simulateNativeTeam({executable,timeoutMs=30000,audit=false,seed,s
     }
     await writeFile(input,program)
     const pairedVersion=ENGINE_BASE_REVISION+'-paired-seed1'
-    const fixedTrace=!!tracePath&&seed!==undefined&&[pairedVersion,LEGACY_ROUND_PROOF_ENGINE_REVISION,NATIVE_ROUND_PROOF_ENGINE_REVISION].includes(executableRevision)
+    const fixedTrace=!!tracePath&&seed!==undefined&&([pairedVersion,LEGACY_ROUND_PROOF_ENGINE_REVISION].includes(executableRevision)||strictNativeRevision(executableRevision))
     const controlSeed=fixedTrace?firstPairedTrialSeed(seed):undefined
     const flags=['-c',input,'-out',output,'-nb',...rng,...frameLimit,...(proofPath?['-optimizer-round-proof',proofPath,'-optimizer-rounds',String(cfg.rounds)]:[]),...(tracePath&&!fixedTrace?['-sample',tracePath]:[])]
     if(!hasMemoryReserve())return memoryBlocked()
@@ -490,9 +506,13 @@ async function simulateNativeTeam({executable,timeoutMs=30000,audit=false,seed,s
       monitor.unref?.()
     }
     const runSignal=signal&&pressure?AbortSignal.any([signal,pressure.signal]):signal??pressure?.signal
-    const env=process.platform==='win32'?{...process.env,GOMEMLIMIT:'384MiB',GOMAXPROCS:'1'}:process.env
+    const env={...process.env,GOMEMLIMIT:'384MiB',GOMAXPROCS:'1'}
     const deadline=Date.now()+timeout
-    const run=(flags,ms)=>exec(resolve(executable),flags,{cwd:dir,timeout:ms,signal:runSignal,env,killSignal:'SIGKILL',maxBuffer:2*1024*1024,windowsHide:true,shell:false})
+    // Native ensembles are allocation-heavy but their live heap is small. A
+    // less frequent collection cycle improves throughput without changing
+    // trials, seed, proof or results. Preserve the original GC policy for
+    // debug traces, which can retain substantially more live memory.
+    const run=(flags,ms)=>exec(resolve(executable),flags,{cwd:dir,timeout:ms,signal:runSignal,env:flags.includes('-sample')||flags.includes('-nr')?env:{...env,GOGC:'400'},killSignal:'SIGKILL',maxBuffer:2*1024*1024,windowsHide:true,shell:false})
     await run(flags,timeout)
     if(fixedTrace){
       if(!hasMemoryReserve())return memoryBlocked()
@@ -557,7 +577,12 @@ async function simulateNativeTeam({executable,timeoutMs=30000,audit=false,seed,s
         catch { /* Do not invalidate a verified score for display-only detail. */ }
       }
     }
-    return {supported:true,method:'gcsim',...(cfg.travelerTraining?{travelerTraining:cfg.travelerTraining}:{}),seed:seed??null,...(fixedTrace?{controlSampleSeed:controlSeed,controlSampleScope:'ensemble-first-trial'}:{}),sampleRoundSeconds,sampleBurstVariants,sampleRoundActions,...(detail?{detail}:{}),...(roundProof?{roundProof}:{}),targetLevel:cfg.targetLevel,targetResistance:cfg.targetResistance,tailWaitPolicy:cfg.tailWaitPolicy,profileId:cfg.profileId,rounds:cfg.rounds,iterations:cfg.iterations,dps:s.dps.mean,cumulativePeak:meanCumulativePeak(s.damage_buckets,s.duration.min),deviation:s.dps.sd,standardError:s.dps.sd/Math.sqrt(s.iterations),duration:s.duration.mean,damage:s.total_damage.mean,memberDps,burstCasts,burstCastsObserved,energy,modelWarnings:Object.keys(s.warnings??{}).filter(k=>s.warnings[k]),version:data.sim_version||null}
+    const result={supported:true,method:'gcsim',...(cfg.travelerTraining?{travelerTraining:cfg.travelerTraining}:{}),seed:seed??null,...(fixedTrace?{controlSampleSeed:controlSeed,controlSampleScope:'ensemble-first-trial'}:{}),sampleRoundSeconds,sampleBurstVariants,sampleRoundActions,...(detail?{detail}:{}),...(roundProof?{roundProof}:{}),targetLevel:cfg.targetLevel,targetResistance:cfg.targetResistance,tailWaitPolicy:cfg.tailWaitPolicy,profileId:cfg.profileId,rounds:cfg.rounds,iterations:cfg.iterations,dps:s.dps.mean,cumulativePeak:meanCumulativePeak(s.damage_buckets,s.duration.min),deviation:s.dps.sd,standardError:s.dps.sd/Math.sqrt(s.iterations),duration:s.duration.mean,damage:s.total_damage.mean,memberDps,burstCasts,burstCastsObserved,energy,modelWarnings:Object.keys(s.warnings??{}).filter(k=>s.warnings[k]),version:data.sim_version||null}
+    if(cacheKey&&!signal?.aborted&&!pressure?.signal.aborted){
+      const afterKey=await nativeMeasurementKey(executable,cfg,cacheFlags)
+      if(afterKey===cacheKey&&!signal?.aborted&&!pressure?.signal.aborted)resultCache.set(cacheKey,result)
+    }
+    return result
   }catch(e){
     if(pressure?.signal.aborted)return memoryBlocked()
     const capped=optimizerFrameCapFailure(cfg,e.stderr||e.stdout||e.message);if(capped)return capped

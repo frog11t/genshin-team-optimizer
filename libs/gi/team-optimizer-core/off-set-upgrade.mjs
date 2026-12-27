@@ -1,3 +1,4 @@
+import {samePhysicalOwner,isTravelerOwner} from './physical-item-owner.mjs'
 // Display-only inventory advice. Nothing is upgraded, assigned, or simulated here.
 import {indexOwnedPhysicalItems} from './physical-inventory-index.mjs'
 import {artifactDataIssue} from './gear-inventory-validation.mjs'
@@ -6,8 +7,7 @@ import {EQUIPPED_SLOTS} from './equipped-baseline.mjs'
 import {mainArtifactSubstatWeights} from './gear-search.mjs'
 
 const caps=[0,4,8,12,16,20]
-const traveler=/^Traveler(?:(?:Anemo|Cryo|Dendro|Electro|Geo|Hydro|Pyro))?[FM]?$/
-const sameOwner=(a,b)=>a===b||(typeof a==='string'&&traveler.test(a)&&traveler.test(b))
+
 // These four circlets have real one-piece set bonuses (KQM Artifacts Guide).
 // Preserve them independently of the current DPS model's 2pc/4pc set output.
 // https://keqingmains.com/misc/artifacts/#Prayers_for_Illumination
@@ -33,10 +33,10 @@ export function prepareOffSetUpgrade(inventory,carry){
  // Advice must never fail the completed optimization on malformed inventory.
  try{byId=indexOwnedPhysicalItems(inventory.artifacts,'artifact')}catch{return null}
  const options=new Map(),roster=new Set(inventory.characters.map(x=>x?.key).filter(k=>typeof k==='string'))
- const hasTraveler=[...roster].some(k=>traveler.test(k))
+ const hasTraveler=[...roster].some(k=>isTravelerOwner(k))
  for(const [id,a] of byId){
   if(!knownSetKeys.has(a.setKey)||a.level>=caps[a.rarity]||
-    (a.location!=null&&a.location!==''&&!sameOwner(a.location,carry))||artifactDataIssue(a)||
+    (a.location!=null&&a.location!==''&&!samePhysicalOwner(a.location,carry))||artifactDataIssue(a)||
     onePiece.has(a.setKey)&&a.slotKey!=='circlet')continue
   const k=slotMain(a)
   if(!options.has(k))options.set(k,[])
@@ -68,8 +68,8 @@ export function proposeOffSetUpgrade(prepared,members,assignments,gearOptions={}
  if(layout!=='1,4'&&layout!=='1,2,2')return null
  const off=pieces.findIndex(a=>sets.get(a.setKey)===1)
  const borrowed=pieces[off],owner=borrowed.location
- if(onePiece.has(borrowed.setKey)||typeof owner!=='string'||!owner||sameOwner(owner,carry)||
-    !(roster.has(owner)||hasTraveler&&traveler.test(owner)))return null
+ if(onePiece.has(borrowed.setKey)||typeof owner!=='string'||!owner||samePhysicalOwner(owner,carry)||
+    !(roster.has(owner)||hasTraveler&&isTravelerOwner(owner)))return null
  const weights=mainArtifactSubstatWeights(inventory,members,gearOptions)
  if(!weights)return null
  const before=bonuses(sets)
@@ -77,7 +77,8 @@ export function proposeOffSetUpgrade(prepared,members,assignments,gearOptions={}
  for(const [id,candidate] of options.get(slotMain(borrowed))??[]){
   // Lower rarity caps the same main stat at a lower value; skip rather than
   // implying that unknown future substat rolls make up for that loss.
-  if(used.has(id)||candidate.rarity<borrowed.rarity)continue
+  if(used.has(id)||candidate.rarity<borrowed.rarity||
+    gearOptions.respectLocks&&candidate.lock&&!samePhysicalOwner(candidate.location,carry))continue
   const after=new Map(sets)
   after.delete(borrowed.setKey)
   after.set(candidate.setKey,(after.get(candidate.setKey)??0)+1)

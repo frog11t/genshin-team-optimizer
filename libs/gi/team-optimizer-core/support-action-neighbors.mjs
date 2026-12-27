@@ -1,3 +1,4 @@
+import {samePhysicalOwner,hasPhysicalOwner} from './physical-item-owner.mjs'
 // Optional matched counterfactuals for two mechanically verified Q-gated
 // support effects. A dormant passive is not proof that its item is bad: the
 // real baseline, weapon stats and artifact 2pc bonus must remain legal.
@@ -50,7 +51,7 @@ export function proposeInactiveBurstNeighbors(inventory,row,searchGear,{
  let art,weapons
  try{art=indexOwnedPhysicalItems(inventory.artifacts,'artifact');weapons=indexOwnedPhysicalItems(inventory.weapons,'weapon')}
  catch(e){if(e.code==='INVENTORY_ITEM_ID_DUPLICATE'||e.code==='INVENTORY_ITEM_ID_INVALID')return [];throw e}
- const legal=(item,c)=>item&&(!item.location||item.location===c||!(options.allowBorrow===false||options.respectLocks&&item.lock||options.protectedCharacters?.includes(item.location)))
+ const legal=(item,c)=>item&&(!item.location||samePhysicalOwner(item.location,c)||!(options.allowBorrow===false||options.respectLocks&&item.lock||hasPhysicalOwner(options.protectedCharacters,item.location)))
  const fixedWeapons=Object.fromEntries(members.map(c=>[c,String(anchor[c].weaponId)]))
  const allArtifacts=Object.fromEntries(members.map(c=>[c,Object.fromEntries(EQUIPPED_SLOTS.map((s,i)=>[s,String(anchor[c].artifactIds[i])]))]))
  // Caller-specified locks are not relaxed; an unrelated saved anchor that
