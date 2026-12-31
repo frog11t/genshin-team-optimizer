@@ -3,6 +3,8 @@ import {createInventoryStore,uniqueInventoryName,MAX_INVENTORIES} from './invent
 import {makeComparisonSnapshot,comparisonPair} from './profile-comparison.js?v=1'
 import {createComparisonQueue,runComparisonJob} from './comparison-queue.js?v=1'
 import {createProjectHistoryClient} from './project-history.js?v=1'
+import {createArtifactRerollUI,rerollAssignment} from './artifact-reroll-ui.mjs?v=1'
+let artifactRerollUi=null
 const $ = (id) => document.getElementById(id)
 const el = (tag, text, cls) => {
   const e = document.createElement(tag)
@@ -23,9 +25,38 @@ Object.assign(names.weapon,{BlazingLionfang:'Пламенный клык льв�
 Object.assign(names.set,{EpochalAdvent:'Эпохальное пришествие',EmpyreanSojourn:'Эмпирейское бытие'})
 const travelerLabels={TravelerAnemo:'Анемо',TravelerGeo:'Гео',TravelerElectro:'Электро',TravelerDendro:'Дендро',TravelerHydro:'Гидро',TravelerPyro:'Пиро',TravelerCryo:'Крио'}
 const travelerAlias=/^Traveler(?:(?:Anemo|Geo|Electro|Dendro|Hydro|Pyro|Cryo))?[FM]?$/
+// GOOD stores a single physical Traveler's gear under generic, gendered or elemental keys.
+const sameUiGearOwner=(a,b)=>typeof a==='string'&&a.length>0&&typeof b==='string'&&b.length>0&&
+ (a===b||travelerAlias.test(a)&&travelerAlias.test(b))
 for(const [key,element] of Object.entries(travelerLabels)) names.char[key]='Путешественник · '+element
+// Only a validated native receipt, not the imported character or selected role,
+// proves that a team was actually calculated under the Traveler training policy.
+const travelerTrainingNotice='Симуляция: C6, базовые таланты 9/9/9, открыто 7 элементов, включены сюжетные бонусы. Инвентарь не изменён.'
+function uiTravelerTraining(t){
+ if(!t||typeof t.character!=='string'||!Object.hasOwn(travelerLabels,t.character)||t.constellation!==6||t.unlockedElements!==7||
+    !Array.isArray(t.baseTalents)||t.baseTalents.length!==3||![0,1,2].every(i=>t.baseTalents[i]===9)||
+    !Array.isArray(t.storyRewards)||t.storyRewards.length!==3||!['sumeru','skirk','true-moon'].every(id=>t.storyRewards.includes(id)))return null
+ const w=t.weapon,weapon=w&&typeof w.key==='string'&&/^[A-Za-z][A-Za-z0-9]{0,79}$/.test(w.key)&&Number.isInteger(w.level)&&w.level>=1&&w.level<=90&&Number.isInteger(w.refinement)&&w.refinement>=1&&w.refinement<=5?{key:w.key,level:w.level,refinement:w.refinement}:null
+ return {character:t.character,constellation:6,baseTalents:[9,9,9],unlockedElements:7,storyRewards:['sumeru','skirk','true-moon'],...(weapon?{weapon}:{})}
+}
+function showsTravelerTraining(sim,k){
+ return sim?.supported===true&&sim.method==='gcsim'&&sim.travelerTraining?.character===k&&!!uiTravelerTraining(sim.travelerTraining)
+}
+function travelerSummaryBadge(sim,k){
+ if(!showsTravelerTraining(sim,k))return null
+ const badge=el('span','Модель C6','conditional-badge traveler-training-badge')
+ badge.title=travelerTrainingNotice;badge.setAttribute('aria-label',travelerTrainingNotice)
+ return badge
+}
 const nameOf = (k) => label(names.char,k)
-const searchNameOf=k=>nameOf(k)+' '+(globalThis.GO_TEAM_I18N?.toEnglish?.(nameOf(k))??nameOf(k))+' '+k
+// Search the names players actually use as well as the exact GOOD key.
+ // Current official names: https://genshin.hoyoverse.com/en/news/detail/168359
+const characterSearchAliases=Object.freeze({
+ Anastasya:'Tsaritsa Anastasia Anastasiya Cryo Archon Крио Архонт',
+ YumemizukiMizuki:'Юмэмидзуки Мидзуки',
+ ...Object.fromEntries(Object.entries(travelerLabels).map(([k,ru])=>[k,k.slice(8)+' Traveler '+ru+' Путешественник']))
+})
+const searchNameOf=k=>nameOf(k)+' '+(globalThis.GO_TEAM_I18N?.toEnglish?.(nameOf(k))??nameOf(k))+' '+k+' '+(characterSearchAliases[k]??'')
 const iconMap=globalThis.GO_TEAM_ICONS||{}
 function portraitAsset(k){
  if(!travelerAlias.test(k??''))return iconMap.char?.[k]||null
@@ -85,7 +116,7 @@ let activeResultRole='main',activeResultMetric='average'
 let localInventoryBusy=!embedded&&isLocal, comparisonRunning=false, activeComparisonQueue=null
 const comparisonSlots={A:null,B:null},comparisonPlans={A:null,B:null},comparisonQueuedResults=new Map()
 let comparisonProgress=''
-const liveReplays=new Set(), enemyChoices=new Map(), manualDrafts=new Map(), manualChoices=new Set()
+const liveReplays=new Set(), guideReplays=new Set(), resultReplays=new Set(), enemyChoices=new Map(), manualDrafts=new Map(), manualChoices=new Set()
 let automaticMode='search'
 let activeJobId=null
 function applyEnemyDefault(){
@@ -100,6 +131,8 @@ function stopSearch(){
  const id=activeJobId
  activeJobId=null;running?.abort();revokeJob(id)
 }
+// Role/metric rerenders remove result cards, not the separate form guide.
+function abortResultReplays(){for(const c of resultReplays)c.abort()}
 function prettySeconds(seconds){
  if(!Number.isFinite(seconds))return '—'
  return seconds<60?Math.ceil(seconds)+' с':Math.floor(seconds/60)+' мин '+Math.ceil(seconds%60)+' с'
@@ -120,45 +153,74 @@ function renderJob(j){
 const unversionedTab='unversioned-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2)
 let scoreServiceChanged=false
 const historyRevision=()=>/^[a-f0-9]{64}$/.test(caps?.historyRevision)?caps.historyRevision:null
+// A running tab cannot adopt a new scorer under its old history revision.
+// Keep the existing upgrade notice visible even when other form status text
+// changes, and disable all score-entry controls until the page is refreshed.
+function markScoreServiceChanged(){
+ if(!scoreServiceChanged){scoreServiceChanged=true;clearResult()}
+ const notice=$('server-upgrade')
+ if(notice){notice.hidden=false;notice.textContent='Версия оптимизатора изменилась. Обнови страницу.'}
+ $('job-progress').hidden=true
+ refreshSearchState();renderCrossProfileComparison()
+ status('Версия оптимизатора изменилась. Обнови страницу.',true)
+}
 async function scoreFetch(url,opts={}){
  const revision=historyRevision()
  const res=await fetch(url,revision?{...opts,headers:{...opts.headers,'X-Optimizer-History-Revision':revision}}:opts)
  const served=res.headers.get('X-Optimizer-History-Revision')
  if((revision||served)&&(res.ok||res.status===409)&&served!==revision){
-  scoreServiceChanged=true;clearResult();refreshTeamRecent();renderCrossProfileComparison()
+  markScoreServiceChanged()
   throw Error('Версия оптимизатора изменилась. Обнови страницу.')
  }
  return res
 }
 async function searchWithJob(body,signal,g){
- if(signal.aborted||g!==generation)throw new DOMException('Поиск отменён.','AbortError')
- // The server may have created a job before the client reads its response.
- // Keep the initial POST alive so a cancellation can revoke the returned ID.
- const start=await scoreFetch('/api/team-optimizer/jobs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
- if(!start.headers.get('content-type')?.includes('json'))throw Error('Локальный сервер прогресса не ответил.')
- let s=await start.json()
- if(!start.ok)throw Error(s.error||'Не удалось начать поиск.')
- if(typeof s.id!=='string')throw Error('Поиск не вернул идентификатор.')
- const id=s.id
- if(signal.aborted||g!==generation){revokeJob(id);throw new DOMException('Поиск отменён.','AbortError')}
- activeJobId=id
+ const cancelled=()=>signal.aborted||g!==generation
+ const checkCancelled=()=>{if(cancelled())throw new DOMException('Поиск отменён.','AbortError')}
+ const states=new Set(['queued','running','done','error','cancelled']),terminal=new Set(['done','error','cancelled'])
+ const read=async(response,message)=>{
+  if(!response.headers.get('content-type')?.includes('json'))throw Error(message)
+  try{return await response.json()}catch{throw Error(message)}
+ }
+ const failMessage=(row,fallback)=>typeof row?.error==='string'&&row.error.trim()?row.error:fallback
+ checkCancelled()
+ let id=null,lastState=null,registered=false
  try{
-   for(;;){
-    if(signal.aborted||g!==generation)throw new DOMException('Поиск отменён.','AbortError')
-    renderJob(s)
-    if(s.state==='done')return s.result
-    if(s.state==='error')throw Error(s.error||'Поиск завершился ошибкой.')
-    if(s.state==='cancelled')throw new DOMException('Поиск отменён.','AbortError')
-    await new Promise(resolve=>setTimeout(resolve,450))
-    const req=await scoreFetch('/api/team-optimizer/jobs/'+encodeURIComponent(id),{cache:'no-store',signal})
-    if(!req.headers.get('content-type')?.includes('json'))throw Error('Не удалось получить прогресс локального поиска.')
-    s=await req.json();if(!req.ok)throw Error(s.error||'Поиск больше недоступен.')
-   }
+  // Keep the initial POST alive so even a superseded request can revoke the
+  // precise job ID it created before the client received its response.
+  const start=await scoreFetch('/api/team-optimizer/jobs',{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify(body)})
+  let s=await read(start,'Локальный сервер прогресса не ответил.')
+  if(typeof s?.id==='string'&&s.id.trim()&&s.id.length<=128)id=s.id
+  checkCancelled()
+  if(!start.ok)throw Error(failMessage(s,'Не удалось начать поиск.'))
+  if(!id)throw Error('Поиск не вернул идентификатор.')
+  activeJobId=id;registered=true
+  for(;;){
+   checkCancelled()
+   // A foreign terminal response must not render or suppress cleanup of our
+   // original running job. Only the last validated state can end that job.
+   if(!s||typeof s!=='object'||Array.isArray(s)||s.id!==id||!states.has(s.state))
+    throw Error('Сервер вернул некорректный идентификатор или статус расчёта.')
+   lastState=s.state
+   if(lastState==='done'&&(!s.result||typeof s.result!=='object'||Array.isArray(s.result)))throw Error('Расчёт завершён без результата.')
+   renderJob(s)
+   if(lastState==='done')return s.result
+   if(lastState==='error')throw Error(failMessage(s,'Поиск завершился ошибкой.'))
+   if(lastState==='cancelled')throw new DOMException('Поиск отменён.','AbortError')
+   await new Promise(resolve=>setTimeout(resolve,450))
+   checkCancelled()
+   const req=await scoreFetch('/api/team-optimizer/jobs/'+encodeURIComponent(id),{cache:'no-store',signal})
+   s=await read(req,'Не удалось получить прогресс локального поиска.')
+   checkCancelled()
+   if(!req.ok)throw Error(failMessage(s,'Поиск больше недоступен.'))
+  }
  }finally{
-   if(activeJobId===id){
-    activeJobId=null
-    if(s.state!=='done'&&s.state!=='error'&&s.state!=='cancelled')revokeJob(id)
-   }
+  if(id){
+   // stopSearch already revokes a registered job and clears its ID. An
+   // unregistered late POST must revoke its own ID but never clear a newer job.
+   if(!registered){if(!terminal.has(lastState))revokeJob(id)}
+   else if(activeJobId===id){activeJobId=null;if(!terminal.has(lastState))revokeJob(id)}
+  }
  }
 }
 const locks=[], carryPortrait=$('carry-portrait'), lockPortraits=[]
@@ -337,8 +399,12 @@ function createTeamTabResultCache({
    })
   }catch{return []}
  }
- function restoredProofBuild(build,out){
+ function restoredProofBuild(build,out,good){
   const strict=out.meta?.nativeRoundProof
+  // Strict live measurements must refer to the submitted physical inventory.
+  // Re-check archived gear against the same bound GOOD before rendering; old
+  // score-only rows and legacy engines retain their existing shape contract.
+  if(!historyPhysicalRowsValid(out,strict===true?good:undefined))return null
   if(strict===false)return build.endsWith(strictSuffix)?null:build
   // Old compact snapshots can lack the contract entirely. Keep them on disk
   // but do not claim they belong to either proof mode.
@@ -427,11 +493,19 @@ function createTeamTabResultCache({
       if(!Array.isArray(row)||row.length!==4)continue
       const [build,settings,out,pins]=row
       if(typeof build!=='string'||!settings||typeof settings!=='object'||typeof settings.carry!=='string'||Object.hasOwn(settings,'inventory')||!validTeamSearchResponse(out))continue
-      const adoptedBuild=restoredProofBuild(build,out)
+      const adoptedBuild=restoredProofBuild(build,out,good)
       if(!adoptedBuild)continue
+      // Older compact rows dropped the filter from meta while retaining it in
+      // their exact request key. Restore that known setting for guide replays;
+      // an explicitly contradictory value cannot describe this calculation.
+      const filter=settings.artifactLevelFilter
+      if(filter!==undefined&&typeof filter!=='boolean'||
+         out.meta.artifactLevelFilter!==undefined&&out.meta.artifactLevelFilter!==(filter!==false))continue
+      const restored=out.meta.artifactLevelFilter===undefined&&typeof filter==='boolean'?
+       {...out,meta:{...out.meta,artifactLevelFilter:filter}}:out
       const id=key({...settings,inventory:true},adoptedBuild)
       if(!id||seen.has(id))continue
-      seen.add(id);chosen.push({id,settings,out,pins,fromSession})
+      seen.add(id);chosen.push({id,settings,out:restored,pins,fromSession})
      }catch{/* Malformed archived entry never blocks other verified results. */}
     }
    }
@@ -513,10 +587,11 @@ function createTeamTabResultCache({
   for(const key of fields)if(Number.isSafeInteger(sweep[key])&&sweep[key]>=0)summary[key]=sweep[key]
   return Object.keys(summary).length?summary:undefined
  }
- function compactHistory(out,withDetail=false){
+ function compactHistory(out,withDetail=false,withAlternatives=true){
   const pick=(o,keys)=>Object.fromEntries(keys.flatMap(k=>o?.[k]===undefined?[]:[[k,o[k]]]))
-  const rotation=r=>r&&pick(r,['id','baseId','label','description','body','source','sourceUrl','author','distance','mode','kind','generated','members','instructions','active','carryRole','sourceProfile','requiresConstellations','requiredConstellations','conditional','unmetConstellations','intendedSourceValid'])
+  const rotation=r=>r&&pick(r,['id','baseId','label','description','body','source','sourceUrl','sourceAuthor','author','distance','mode','kind','generated','members','steps','instructions','active','carryRole','sourceProfile','requiresConstellations','requiredConstellations','conditional','unmetConstellations','intendedSourceValid'])
   const compactSim=s=>s&&({...pick(s,['supported','reasonCode','reason','method','dps','damage','rounds','iterations','duration','seed','profileId','targetLevel','targetResistance','memberDps','burstCasts','sampleBurstVariants','roundProof','tailWaitPolicy']),
+   ...(s.travelerTraining&&showsTravelerTraining(s,s.travelerTraining.character)?{travelerTraining:uiTravelerTraining(s.travelerTraining)}:{}),
    cumulativePeak:pick(s.cumulativePeak,['dps','atSeconds','fromSeconds','stepSeconds']),rotation:rotation(s.rotation),
    ...(withDetail&&s.detail?.version===1&&s.detail.ensemble?.scope==='ensemble'?
      {detail:{version:1,ensemble:s.detail.ensemble,sample:null}}:{})})
@@ -524,7 +599,18 @@ function createTeamTabResultCache({
   const artifact=a=>a&&typeof a==='object'?pick(a,['id','setKey','slotKey','mainStatKey','rarity','level','substats','totalRolls','unactivatedSubstats','location']):a
   const projectGear=g=>({...pick(g,['weaponId','artifactIds','uncreditedSet']),weapon:weapon(g.weapon),
    artifacts:Array.isArray(g.artifacts)?g.artifacts.map(artifact):Object.fromEntries(Object.entries(g.artifacts||{}).map(([k,a])=>[k,artifact(a)]))})
-  const row=r=>({...pick(r,['members','historyRosterOrder','displayObjective','specialLabel','gearSource','offSetUpgrade','carryRole','rankedCarryRole','highestDpsCharacter','selectedCharacterDps','highestCharacterDps']),
+  // Alternatives already came from paired, strict same-build server measurements.
+  // Their compact transport is independent of heavyweight native trace/detail.
+  function packAlternatives(r){
+   const all=list(r.alternatives),alternates=withAlternatives?all.slice(0,4).map(a=>({
+    ...pick(a,['id','baseId','label','kind','generated','body','source','sourceAuthor','author','description','steps','instructions','members','dps','duration','difference','peakDifference',
+     'sampleBurstVariants','rankedCarryRole','highestDpsCharacter','selectedCharacterDps','highestCharacterDps','memberDps']),
+    ...(a.cumulativePeak===null?{cumulativePeak:null}:a.cumulativePeak?{cumulativePeak:pick(a.cumulativePeak,['dps','atSeconds','fromSeconds','stepSeconds'])}:{})
+   })):[]
+   const omitted=(Number.isSafeInteger(r.historyAlternativesOmitted)&&r.historyAlternativesOmitted>0?r.historyAlternativesOmitted:0)+all.length-alternates.length
+   return {...(alternates.length?{alternatives:alternates}:{}),...(Number.isSafeInteger(omitted)&&omitted>0?{historyAlternativesOmitted:omitted}:{})}
+  }
+  const row=r=>({...packAlternatives(r),...pick(r,['members','historyRosterOrder','displayObjective','specialLabel','gearSource','offSetUpgrade','carryRole','rankedCarryRole','highestDpsCharacter','selectedCharacterDps','highestCharacterDps']),
    rotation:rotation(r.rotation),simulation:compactSim(r.simulation),assignments:Object.fromEntries(Object.entries(r.assignments||{}).filter(([,g])=>g).map(([k,g])=>[k,projectGear(g)])),
    ...(r.simplerRotation?{simplerRotation:{...pick(r.simplerRotation,['easeReason']),rotation:rotation(r.simplerRotation.rotation),simulation:compactSim(r.simplerRotation.simulation)}}:{})})
   const pack=r=>({...row(r),...(r.metricLeaders?{metricLeaders:Object.fromEntries(Object.entries(r.metricLeaders).map(([k,a])=>[k,row(a)]))}:{})})
@@ -533,7 +619,7 @@ function createTeamTabResultCache({
     diagnostic:compactSim(r.simulation?.diagnostic)}})
   const finalRotationSweep=historySweepSummary(out.meta?.finalRotationSweep),conditionalHistory=Array.isArray(out.conditionalResults)?historyConditionalRows(out):[]
   return {results:out.results.map(pack),additionalResults:list(out.additionalResults).map(pack),...(Array.isArray(out.otherCarryResults)?{otherCarryResults:out.otherCarryResults.map(pack)}:{}),...(conditionalHistory.length?{conditionalResults:conditionalHistory.map(conditional)}:{}),
-   meta:{...pick(out.meta,['objective','rounds','targetLevel','targetResistance','freezable','teamCandidates','rostersConfirmed','searchContext','rvCalibration','nativeRoundProof','historyTopFive','roleTabsVersion','conditionalProfiles','conditionalComputed','conditionalScreened','conditionalConfirmAttempts','conditionalTruncated','conditionalUncomputed','historyConditionalOmitted']),
+   meta:{...pick(out.meta,['objective','rounds','targetLevel','targetResistance','freezable','artifactLevelFilter','teamCandidates','rostersConfirmed','searchContext','rvCalibration','rvCalibrations','nativeRoundProof','historyTopFive','roleTabsVersion','conditionalProfiles','conditionalComputed','conditionalScreened','conditionalConfirmAttempts','conditionalTruncated','conditionalUncomputed','historyConditionalOmitted']),
     ...(finalRotationSweep?{finalRotationSweep}:{}),historyCompact:true}}
  }
  function remember(id,out,objective,rawPins,{writeProject=true}={}){
@@ -579,7 +665,12 @@ function createTeamTabResultCache({
    const compactWithDetail=compactHistory(cached,true)
    const detailedSize=estimate(compactWithDetail,limit)+recentBytes
    if(Number.isFinite(detailedSize)&&detailedSize<=500_000){cached=compactWithDetail;size=detailedSize}
-   else{cached=compactHistory(cached);size=estimate(cached,limit)+recentBytes}
+   else{
+    const compact=compactHistory(cached)
+    const compactSize=estimate(compact,limit)+recentBytes
+    if(Number.isFinite(compactSize)){cached=compact;size=compactSize}
+    else{cached=compactHistory(cached,false,false);size=estimate(cached,limit)+recentBytes}
+   }
   }
   if(!Number.isFinite(size)||maxEntries<1)return false
   drop(id)
@@ -631,7 +722,7 @@ function showProjectHistoryNote(scope,text){
 const projectHistory=createProjectHistoryClient({
  ready:()=>capabilitiesReady,revision:historyRevision,enabled:()=>!embedded&&isLocal&&caps?.projectHistory===true&&!scoreServiceChanged,
  onError:(scope,method,reason)=>{
-  if(reason==='revision'){scoreServiceChanged=true;clearResult();refreshTeamRecent();renderCrossProfileComparison();status('Версия оптимизатора изменилась. Обнови страницу.',true);return}
+  if(reason==='revision'){markScoreServiceChanged();return}
   showProjectHistoryNote(scope,method==='PUT'?'Не удалось сохранить историю в папке проекта. Результат доступен в этой вкладке.':'Не удалось прочитать историю из папки проекта. Используется история этой вкладки.')
  },onSuccess:(scope,method)=>{if(method==='PUT')showProjectHistoryNote(scope,'')}
 })
@@ -679,6 +770,7 @@ function recoverPreviousTeamResult(){
  return true
 }
 function changeTeamResultDraft(){
+ if(typeof refreshGuideForm==='function')refreshGuideForm()
  if(!inventory)return
  const key=teamCurrentKey()
  if(key&&(key===teamRenderedKey||key===teamPendingKey))return
@@ -690,7 +782,7 @@ function changeTeamResultDraft(){
  }
  recoverPreviousTeamResult()
 }
-function clearResult(){if(teamRenderedKey)saveVisibleGoView(null);teamRenderedKey=null;$('start').textContent='Оптимизировать отряд';lastResults=null;$('results').replaceChildren();$('conditional-results').replaceChildren();$('conditional-section').hidden=true;$('result-ranking')?.remove();$('result-role-tabs')?.remove();$('results').removeAttribute('role');$('results').removeAttribute('aria-labelledby');$('result-area').hidden=true;$('save').hidden=true;$('show-more').hidden=true;$('show-more').onclick=null;$('job-progress').hidden=true}
+function clearResult(){if(typeof artifactRerollUi!=='undefined')artifactRerollUi?.clear();for(const c of liveReplays)c.abort();if(teamRenderedKey)saveVisibleGoView(null);teamRenderedKey=null;$('start').textContent='Оптимизировать отряд';lastResults=null;$('results').replaceChildren();$('conditional-results').replaceChildren();$('conditional-section').hidden=true;$('result-ranking')?.remove();$('result-role-tabs')?.remove();$('results').removeAttribute('role');$('results').removeAttribute('aria-labelledby');$('result-area').hidden=true;$('save').hidden=true;$('show-more').hidden=true;$('show-more').onclick=null;$('job-progress').hidden=true}
 function charKeys(){
  const keys=[...new Set((inventory?.characters||[]).map(c=>c.key).filter(k=>typeof k==='string'&&k))]
  const ownedTraveler=keys.some(k=>travelerAlias.test(k))
@@ -704,29 +796,39 @@ function options(s,values,blank,old){
   if(values.includes(old))s.value=old
 }
 const supportsManual=k=>!!(caps?.customRotation&&caps?.engineCarries?.includes(k))
+function accountSourceConstellations(){
+ const owned=new Map(inventory.characters.map(c=>[c?.key,Number.isInteger(c?.constellation)?c.constellation:0]))
+ // Exactly the existing engine's Traveler training policy and the same
+ // aliases as charKeys(): one owned physical Traveler exposes all seven
+ // forms at modeled C6. Never change the imported GOOD or other heroes.
+ if([...owned.keys()].some(k=>typeof k==='string'&&travelerAlias.test(k)))
+  for(const key of Object.keys(travelerLabels))owned.set(key,6)
+ return owned
+}
+const accountSourceRosterOwned=(members,owned)=>members.every(k=>owned.has(k))&&members.filter(k=>travelerAlias.test(k)).length<=1
 function accountAutomatic(k){
  if(!caps?.supportedCarries?.includes(k))return false
  const rows=caps.conditionalCarryOptions?.[k]
  if(!Array.isArray(rows)||!rows.length||!Array.isArray(inventory?.characters))return true
  // A malformed/future descriptor is not an eligibility decision. Prefer the
- // legacy capability; the server remains final authority and never grants C6.
+ // legacy capability; the server remains final authority and does not upgrade other heroes.
  const valid=rows.every(row=>Array.isArray(row?.members)&&row.members.length===4&&row.members[0]===k&&
   new Set(row.members).size===4&&row.members.every(x=>typeof x==='string')&&
   row.requiresConstellations&&typeof row.requiresConstellations==='object'&&!Array.isArray(row.requiresConstellations)&&
   Object.entries(row.requiresConstellations).every(([key,v])=>row.members.includes(key)&&Number.isInteger(v)&&v>=0&&v<=6))
  if(!valid)return true
- const owned=new Map(inventory.characters.map(c=>[c?.key,Number.isInteger(c?.constellation)?c.constellation:0]))
- return rows.some(row=>row.members.every(x=>owned.has(x))&&Object.entries(row.requiresConstellations).every(([key,min])=>owned.get(key)>=min))
+ const owned=accountSourceConstellations()
+ return rows.some(row=>accountSourceRosterOwned(row.members,owned)&&Object.entries(row.requiresConstellations).every(([key,min])=>owned.get(key)>=min))
 }
 function accountConditional(k){
  if(!caps?.supportedCarries?.includes(k)||!Array.isArray(inventory?.characters))return false
  const rows=caps.conditionalCarryOptions?.[k]
  if(!Array.isArray(rows)||!rows.length)return false
- const owned=new Map(inventory.characters.map(c=>[c?.key,Number.isInteger(c?.constellation)?c.constellation:0]))
+ const owned=accountSourceConstellations()
  return rows.some(row=>{
   const min=row?.requiresConstellations, members=row?.members
   if(!Array.isArray(members)||members.length!==4||members[0]!==k||new Set(members).size!==4||
-     !members.every(x=>typeof x==='string'&&owned.has(x))||!min||typeof min!=='object'||Array.isArray(min)||
+     !members.every(x=>typeof x==='string')||!accountSourceRosterOwned(members,owned)||!min||typeof min!=='object'||Array.isArray(min)||
      !Object.entries(min).every(([key,v])=>members.includes(key)&&Number.isInteger(v)&&v>=0&&v<=6))return false
   if(owned.get(k)<(min[k]??0))return false
   return Object.entries(min).some(([key,v])=>key!==k&&owned.get(key)<v)
@@ -780,10 +882,10 @@ function refreshManualActors(){
 }
 function refreshSearchState(){
  const carry=$('carry').value, state=carryMode(carry)
- const ready=!!caps?.mainDpsRequired&&!!inventory&&sharedInventoryFresh&&!!carry&&(manualActive()?supportsManual(carry)&&!!$('manual-rotation').value.trim():sourceSearchState(state))
+ const ready=!scoreServiceChanged&&!!caps?.mainDpsRequired&&!!inventory&&sharedInventoryFresh&&!!carry&&(manualActive()?supportsManual(carry)&&!!$('manual-rotation').value.trim():sourceSearchState(state))
   && (!fixedActive()||locks.every(s=>s.value))
  $('start').disabled=!teamCapabilitiesSettled||!ready||!!running||!isLocal||localInventoryBusy||comparisonRunning||liveReplays.size>0||teamHistoryLoading
- refreshTeamRecent();renderComparisonQueueControls()
+ refreshTeamRecent();renderComparisonQueueControls();if(typeof refreshGuideForm==='function')refreshGuideForm()
 }
 $('manual-rotation').addEventListener('input',()=>{
  manualDrafts.set($('carry').value,$('manual-rotation').value);refreshSearchState();changeTeamResultDraft()
@@ -862,6 +964,7 @@ function validateTeamInventory(good){
  const slot=new Set(['flower','plume','sands','goblet','circlet'])
  const caps=[20,40,50,60,70,80,90]
  // Mirror backend GOOD character identity and base-input validation.
+ const talentCaps=[1,1,2,4,6,8,10]
  const canonicalCharacters=new Map(),rosterFields=['level','ascension','constellation','weaponType'],talentFields=['auto','skill','burst']
  for(const c of good.characters){
   if(!plain(c)||typeof c.key!=='string'||!/^[a-zA-Z][\w]{1,78}$/.test(c.key)||['constructor','prototype','__proto__'].includes(c.key))throw Error('Некорректная запись персонажа. Предыдущая база не изменена.')
@@ -869,6 +972,7 @@ function validateTeamInventory(good){
   if(!Number.isInteger(c.ascension)||c.ascension<0||c.ascension>6)throw Error('Некорректное поле: '+c.key+' ascension')
   if(c.ascension>0&&c.level<caps[c.ascension-1])throw Error('Уровень ниже заявленной фазы возвышения: '+c.key)
   if(c.ascension<6&&c.level>caps[c.ascension])throw Error('Уровень выше заявленной фазы возвышения: '+c.key)
+  if(c.level>90&&c.level!==95&&c.level!==100)throw Error('После 90-го уровня персонажу доступны только 95-й и 100-й: '+c.key+' ('+c.level+').')
   if(!Number.isInteger(c.constellation)||c.constellation<0||c.constellation>6)
    throw Error('Некорректное поле: '+c.key+' constellation (C0–C6).')
   for(const k of talentFields){
@@ -880,6 +984,9 @@ function validateTeamInventory(good){
    if(!rosterFields.every(k=>Object.is(prior[k],c[k]))||!talentFields.every(k=>Object.is(prior.talent?.[k],c.talent?.[k])))
     throw Error('Повторная запись персонажа с разными параметрами: '+c.key+'.')
   }else canonicalCharacters.set(c.key,c)
+  const max=talentCaps[c.ascension]
+  for(const k of talentFields)if(c.talent[k]>max)
+   throw Error('Базовый талант выше доступного: '+c.key+' '+k+' ('+c.talent[k]+'); максимум '+max+' при фазе возвышения '+c.ascension+'.')
  }
  for(const w of good.weapons)if(!plain(w)||!key(w.key))throw Error('Некорректная запись оружия. Предыдущая база не изменена.')
  for(const a of good.artifacts){
@@ -896,27 +1003,32 @@ function validateTeamInventory(good){
 function countUiInvalidGear(good){
  const key=k=>typeof k==='string'&&/^[A-Za-z][A-Za-z0-9]{0,99}$/.test(k)&&!['constructor','prototype'].includes(k)
  const int=(n,min,max)=>Number.isInteger(n)&&n>=min&&n<=max
- const weaponCaps=[20,40,50,60,70,80,90],artifactCaps=[-1,4,8,12,16,20]
+ const weaponCaps=[20,40,50,60,70,80,90],artifactCaps=[-1,4,4,12,16,20]
  const basic=['hp_','atk_','def_','eleMas'],bonus=['physical','pyro','hydro','electro','cryo','dendro','anemo','geo'].map(x=>x+'_dmg_')
  const mains={flower:new Set(['hp']),plume:new Set(['atk']),sands:new Set([...basic,'enerRech_']),goblet:new Set([...basic,...bonus]),circlet:new Set([...basic,'critRate_','critDMG_','heal_'])}
  const sub=new Set(['atk','def','hp','atk_','hp_','def_','eleMas','critRate_','critDMG_','enerRech_'])
  const validArtifact=a=>{
-  if(!key(a?.setKey)||!Object.hasOwn(mains,a.slotKey)||!mains[a.slotKey].has(a.mainStatKey)||
+  if(!key(a?.setKey)||uiPrayerCirclets.has(a.setKey)&&a.slotKey!=='circlet'||!Object.hasOwn(mains,a.slotKey)||!mains[a.slotKey].has(a.mainStatKey)||
      !int(a.rarity,1,5)||!int(a.level,0,artifactCaps[a.rarity])||!Array.isArray(a.substats)||a.substats.length>4)return false
   const seen=new Set()
   for(const z of a.substats){
    if(!z?.key)continue
    const {key:k,value:v}=z
    if(!sub.has(k)||k===a.mainStatKey||seen.has(k)||!Number.isFinite(v)||v<0||v>10000)return false
+   if(v>(globalThis.GO_ARTIFACT_RV?.artifactSubstatCap?.(a.rarity,a.level,k)??Infinity))return false
    seen.add(k)
   }
-  return true
+  return !globalThis.GO_ARTIFACT_RV?.artifactRollBudgetExceeded?.(a.rarity,a.level,a.substats)
  }
- const validWeapon=w=>key(w?.key)&&int(w.level,1,90)&&int(w.ascension,0,6)&&int(w.refinement,1,5)&&
+ const starterWeapons=new Set(['DullBlade','SilverSword','WasterGreatsword','OldMercsPal','BeginnersProtector','IronPoint','ApprenticesNotes','PocketGrimoire','HuntersBow','SeasonedHuntersBow'])
+ const validWeapon=w=>key(w?.key)&&w.key.toLowerCase()!=='quantumcatalyst'&&int(w.level,1,90)&&int(w.ascension,0,6)&&int(w.refinement,1,5)&&
+  (!starterWeapons.has(w.key)||w.level<=70&&w.ascension<=4&&w.refinement===1)&&
   (!['Predator','SwordOfDescension','KagotsurubeIsshin'].includes(w.key)||w.refinement===1)&&
   w.level<=weaponCaps[w.ascension]&&(w.ascension===0||w.level>=weaponCaps[w.ascension-1])
  return {artifacts:good.artifacts.filter(a=>!validArtifact(a)).length,weapons:good.weapons.filter(w=>!validWeapon(w)).length}
 }
+// KQM artifact guide: these four named one-piece sets consist solely of a circlet.
+const uiPrayerCirclets=new Set(['PrayersForDestiny','PrayersForIllumination','PrayersForWisdom','PrayersToSpringtime'])
 // Enforce the same strict-round receipt on first display and on hydration.
 function completeTeamResultProof(out,requireRanked=false){
  let scores=0
@@ -940,6 +1052,46 @@ function completeTeamResultProof(out,requireRanked=false){
   }
  }
  return !requireRanked||scores>0
+}
+// Apply the server history gear contract to sessionStorage fallback too.
+// A strict receipt attests execution, not the integrity of a later snapshot.
+function historyPhysicalRowsValid(out,boundInventory){
+ const bound=Array.isArray(boundInventory?.weapons)&&Array.isArray(boundInventory?.artifacts)
+ let owned
+ const plain=x=>x!==null&&typeof x==='object'&&!Array.isArray(x)
+ const id=x=>typeof x==='string'&&x.length>0&&x.length<=200&&!/[\u0000-\u001F]/.test(x)||Number.isSafeInteger(x)
+ const slots=['flower','plume','sands','goblet','circlet']
+ function gear(row){
+  const members=row.members.map(k=>typeof k==='string'?k:k?.key),assignments=row.assignments
+  // Old score-only rows never claim a physical build.
+  if(assignments===undefined)return true
+  if(!plain(assignments))return false
+  const keys=Object.keys(assignments)
+  if(!keys.length)return true
+  if(keys.length!==members.length||keys.some(k=>!members.includes(k)))return false
+  // Resolve physical handles lazily, only for rows claiming actual items.
+  // Training/synthetic character forms do not manufacture inventory IDs.
+  if(bound&&!owned){try{owned=uiInventoryIndexes(boundInventory)}catch{return false}}
+  const weapons=new Set(),artifacts=new Set()
+  for(const k of members){
+   const g=assignments[k]
+   if(!plain(g)||!id(g.weaponId)||weapons.has(String(g.weaponId))||!Array.isArray(g.artifactIds)||g.artifactIds.length!==5)return false
+   if(owned&&!owned.weapons.has(String(g.weaponId)))return false
+   weapons.add(String(g.weaponId))
+   if(plain(g.weapon)&&g.weapon.id!=null&&String(g.weapon.id)!==String(g.weaponId))return false
+   if(g.artifacts!==undefined&&!plain(g.artifacts)&&!Array.isArray(g.artifacts))return false
+   for(const [i,art] of g.artifactIds.entries()){
+    const slot=slots[i],part=Array.isArray(g.artifacts)?g.artifacts.find(a=>a?.slotKey===slot):g.artifacts?.[slot]
+    if(art===null){if(part!=null)return false;continue}
+    if(!id(art)||artifacts.has(String(art))||owned&&owned.artifacts.get(String(art))?.slotKey!==slot)return false
+    artifacts.add(String(art))
+    if(typeof part==='string'&&part!==String(art)||plain(part)&&(part.id!=null&&String(part.id)!==String(art)||part.slotKey!=null&&part.slotKey!==slot))return false
+   }
+  }
+  return true
+ }
+ const rows=[...out.results,...list(out.additionalResults),...list(out.otherCarryResults),...conditionalRows(out)]
+ return rows.every(r=>gear(r)&&Object.values(r.metricLeaders||{}).every(gear))
 }
 // Personal DPS is the native full-run mean, independent of team ranking metric.
 function measuredPersonalRole(row,sim=row?.simulation){
@@ -1000,7 +1152,39 @@ function validTeamSearchResponse(out){
  const mainRow=row=>valid(row)&&row.rankedCarryRole!=='other'&&(measuredPersonalRole(row)==='main'||measuredPersonalRole(row)==='missing'&&(!current||row.simulation?.supported!==true||!Number.isFinite(row.simulation.dps)||row.simulation.dps<=0))
  const main=row=>mainRow(row)&&Object.values(row.metricLeaders||{}).every(mainRow)
  const off=row=>valid(row)&&verifiedOtherCarryRow(row)&&completeTeamResultProof({results:[row]},true)&&Object.values(row.metricLeaders||{}).every(v=>valid(v)&&verifiedOtherCarryRow(v))
- return out.results.every(main)&&(!out.additionalResults||out.additionalResults.every(main))&&(!list(out.otherCarryResults).length||out.meta?.nativeRoundProof===true&&out.otherCarryResults.every(off))
+ return out.results.every(main)&&(!out.additionalResults||out.additionalResults.every(main))&&(!list(out.otherCarryResults).length||out.meta?.nativeRoundProof===true&&out.otherCarryResults.every(off))&&historyPhysicalRowsValid(out)
+}
+// A fresh strict receipt must describe this request, not just some valid
+// native run. The proof itself doesn't attest the later presentation layer's
+// roster or assignments. Old history keeps its separate score-only contract.
+function validLiveTeamSearchResponse(out,request){
+ if(!validTeamSearchResponse(out))return false
+ if(out.meta?.nativeRoundProof!==true)return true
+ const m=out.meta,c=m.searchContext
+ const sameKeys=(a,b)=>Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&new Set(a).size===a.length&&new Set(b).size===b.length&&a.every(k=>b.includes(k))
+ if(!request||m.objective!==request.objective||m.rounds!==request.rounds||m.freezable!==request.freezable||
+    m.targetLevel!==request.targetLevel||m.targetResistance!==request.targetResistancePct/100||m.artifactLevelFilter!==(request.artifactLevelFilter!==false)||
+    c?.mode!==request.mode||!sameKeys(c.locked,request.locked)||!sameKeys(c.excluded,request.excluded))return false
+ let idx
+ try{idx=uiInventoryIndexes(request.inventory)}catch{return false}
+ const slots=['flower','plume','sands','goblet','circlet']
+ const rows=[...out.results,...list(out.additionalResults),...list(out.otherCarryResults),...conditionalRows(out)]
+ const verify=row=>{
+  const members=row.members.map(k=>typeof k==='string'?k:k?.key),sim=row.conditional?row.simulation?.diagnostic:row.simulation
+  const measured=sim?.supported===true&&Number.isFinite(sim.dps)&&sim.dps>0
+  if(members[0]!==request.carry||!request.locked.every(k=>members.includes(k))||request.excluded.some(k=>members.includes(k)))return false
+  if(measured&&(sim.rounds!==request.rounds||sim.targetLevel!==request.targetLevel||sim.targetResistance!==request.targetResistancePct/100))return false
+  const assignments=row.assignments
+  if(!assignments||!Object.keys(assignments).length)return !measured
+  // Check physical IDs against the submitted inventory, not the active view
+  // or embedded item labels. Partial artifact slots and per-variant reuse
+  // remain legal; source actor order may differ from the selected roster.
+  return members.every(k=>{
+   const g=assignments[k]
+   return idx.weapons.has(String(g.weaponId))&&g.artifactIds.every((id,i)=>id===null||idx.artifacts.get(String(id))?.slotKey===slots[i])
+  })
+ }
+ return rows.every(row=>verify(row)&&Object.values(row.metricLeaders||{}).every(verify))
 }
 function finishTeamRunStatus(message,bad=false){
  const restored=typeof recoverPreviousTeamResult==='function'&&recoverPreviousTeamResult()
@@ -1318,6 +1502,9 @@ for(const s of [$('mode'),$('dps-goal'),$('carry'),$('excluded'),$('rounds'),$('
  else if(inventory)status('')
  recoverPreviousTeamResult()
 })
+// Abort form-bound guides as soon as an encounter number is edited, even
+// before the browser's normal change event on blur.
+for(const s of [$('target-level'),$('target-resistance')])s.addEventListener('input',refreshGuideForm)
 $('cancel').onclick=()=>{generation++;stopSearch();teamPendingKey=null;running=null;$('job-progress').hidden=true;$('cancel').hidden=true;refreshLocks();finishTeamRunStatus(caps?.jobProgress?'Поиск остановлен.':'Ожидание прекращено. Старый сервер может закончить расчёт в фоне.')}
 function list(v){return Array.isArray(v)?v: v == null?[]:[v]}
 function showObject(v){
@@ -1358,9 +1545,15 @@ function calibratedStatPanel(calibration){
  const d=el('details',null,'rv-calibration')
  d.append(el('summary','Веса допстатов в алгоритме'))
  if(calibration.status!=='ready'){
-  const reasons={disabled:'Веса отключены в параметрах.', 'reference-unavailable':'Для калибровки нет проверенного прогона.', 'seed-unavailable':'Движок не подтвердил общий seed.', 'metric-unavailable':'Не удалось измерить выбранный DPS.', 'no-positive-gains':'Этот сценарий не показал положительного прироста от одного ролла.', 'unsupported-carry':'Для такого ДД нет сценария расчёта.'}
+  const reasons={'metric-not-stored':'В истории нет весов для выбранного DPS. Пересчитай отряд.',disabled:'Веса отключены в параметрах.', 'reference-unavailable':'Для калибровки нет проверенного прогона.', 'seed-unavailable':'Движок не подтвердил общий seed.', 'metric-unavailable':'Не удалось измерить выбранный DPS.', 'no-positive-gains':'Этот сценарий не показал положительного прироста от одного ролла.', 'unsupported-carry':'Для такого ДД нет сценария расчёта.'}
   d.append(el('p',reasons[calibration.reason]||'Веса недоступны.','note'));return d
  }
+ if(calibration.objective==='average'||calibration.objective==='peak')
+  d.append(el('p',calibration.objective==='peak'?'Калибровка по пиковому DPS':'Калибровка по среднему DPS','note'))
+ if(Array.isArray(calibration.members)&&calibration.members.length===4&&calibration.members.every(k=>typeof k==='string'))
+  d.append(el('p','Контрольный состав: '+calibration.members.map(nameOf).join(' · '),'note'))
+ if(typeof calibration.profileLabel==='string'&&calibration.profileLabel)d.append(el('p','Контрольная ротация: '+calibration.profileLabel,'note'))
+ d.append(el('p','Это веса контрольной сборки, а не индивидуальные веса всех показанных отрядов.','note'))
  const choices=el('ul',null,'rv-algorithm-stats')
  for(const p of [...calibration.probes].sort((a,b)=>(b.weight??-1)-(a.weight??-1))){
   const badge=el('li',null,'rv-algorithm-stat')
@@ -1371,6 +1564,14 @@ function calibratedStatPanel(calibration){
  }
  d.append(choices)
  return d
+}
+function rvCalibrationForMetric(meta,objective){
+ const c=meta?.rvCalibrations?.[objective]
+ if(c?.status==='ready'&&c.objective===objective||c?.status==='unavailable')return c
+ const old=meta?.rvCalibration
+ if(!old)return null
+ if(old.status==='ready'&&old.objective===objective||old.status==='unavailable'&&(old.objective??meta.objective)===objective)return old
+ return {status:'unavailable',reason:'metric-not-stored',objective}
 }
 function artifactRvPanel(k,rows,w,members,calibration){
  const calc=globalThis.GO_ARTIFACT_RV?.artifactRollValue
@@ -1428,7 +1629,7 @@ function artifactRvPanel(k,rows,w,members,calibration){
 // Team optimizer copy controls v1 (explicit access; no persistence or requests).
 const teamCopyIdLike = /^(?:(?:artifact|weapon)[ _-]*\d+|(?:syn-)?[aw]-\d+|\d+)$/i
 function teamCopyLabel(dict,key,id){
- if(typeof key!=='string'||!key||key===id||teamCopyIdLike.test(key))return ''
+ if(typeof key!=='string'||!key||(key===id||teamCopyIdLike.test(key))&&!Object.hasOwn(dict,key))return ''
  const label=Object.hasOwn(dict,key)?dict[key]:key
  return typeof label==='string'?label.replace(/[\u0000-\u001f\u007f]+/g,' ').trim().slice(0,100):''
 }
@@ -1436,7 +1637,7 @@ function teamCopyLoadout(row,members,inv){
  const {weapons:weaponIndex,artifacts:artifactIndex}=uiInventoryIndexes(inv)
  const charName=key=>teamCopyLabel(names.char,key)
  const signedStat=(key,value)=>[teamCopyLabel(statNames,key),Number.isFinite(value)?fmt(value,2)+(key?.endsWith('_')?'%':''):''].filter(Boolean).join(' ')
- const from=(owner,hero)=>owner&&owner!==hero&&charName(owner)?'снять с героя: '+charName(owner):''
+ const from=(owner,hero)=>owner&&!sameUiGearOwner(owner,hero)&&charName(owner)?'снять с героя: '+charName(owner):''
  const source=row?.simulation
  const lines=[members.slice(0,4).map(charName).filter(Boolean).join(' · ')]
  if(Number.isFinite(source?.dps)&&source.dps>0){
@@ -1448,12 +1649,21 @@ function teamCopyLoadout(row,members,inv){
   if(Number.isInteger(source.rounds)&&source.rounds>0)values.push('кругов: '+source.rounds)
   lines.push(values.join(' · '))
  }
+ // Copying a result out of its role tab must not lose who actually led damage.
+ if(row?.rankedCarryRole==='other'&&verifiedOtherCarryRow(row)){
+  lines.push('Другой герой наносит больше урона',
+   'Лидер урона: '+charName(row.highestDpsCharacter)+' · '+fmt(row.highestCharacterDps)+' DPS',
+   'Выбранный герой: '+charName(members[0])+' · '+fmt(row.selectedCharacterDps)+' DPS')
+ }
  const rotation=row?.rotation||row?.simulation?.rotation
  const rotationName=teamCopyLabel({},rotation?.label||rotation?.description)
  if(rotationName)lines.push('Ротация: '+rotationName)
  for(const hero of members.slice(0,4)){
   const g=row.assignments?.[hero]
   lines.push('',charName(hero)||'Персонаж')
+  if(showsTravelerTraining(source,hero))lines.push(travelerTrainingNotice)
+  if(source?.supported===true&&source.method==='gcsim'&&source.memberDps&&Object.hasOwn(source.memberDps,hero)&&Number.isFinite(source.memberDps[hero])&&source.memberDps[hero]>=0)
+   lines.push('Личный DPS: '+fmt(source.memberDps[hero]))
   if(!g){lines.push('Экипировка не назначена');continue}
   const owned=g.weaponId!=null?weaponIndex.get(String(g.weaponId)):undefined
   const weapon=g.weapon&&typeof g.weapon==='object'?{...owned,...g.weapon}:owned||{key:g.weapon}
@@ -1501,11 +1711,11 @@ function teamCopyControl(caption,getText){
 // Display only the concrete owned piece the optimizer found for this slot.
 function offSetUpgradeView(proposal,worn,wearer,slot){
  const a=proposal?.candidate, b=proposal?.borrowed, target=proposal?.targetLevel
- const max=[0,4,8,12,16,20]
+ const max=[0,4,4,12,16,20]
  const rank=Number.isInteger(a?.rarity)?max[a.rarity]:undefined
  const sameItem=(x,y)=>x?.id!=null&&y?.id!=null&&String(x.id)===String(y.id)
  if(!a||!b||!worn||b.slotKey!==slot||a.slotKey!==slot||
-    !b.location||b.location===wearer||sameItem(a,b)||
+    !b.location||sameUiGearOwner(b.location,wearer)||sameItem(a,b)||
     !Number.isInteger(a.level)||a.level<0||!rank||target!==rank||a.level>=target||
     !Object.hasOwn(names.set,a.setKey)||!Object.hasOwn(statNames,a.mainStatKey)||
     !Array.isArray(a.substats))return null
@@ -1541,7 +1751,7 @@ function gearCard(k,g,sim,members,calibration,offSetUpgrade){
  const indexes=uiInventoryIndexes(inventory),owned=g?.weaponId!=null?indexes.weapons.get(String(g.weaponId)):undefined
  const w=typeof g?.weapon==='object'&&g.weapon!==null?{...owned,...g.weapon,ascension:g.weapon.ascension??owned?.ascension}:owned||{key:g?.weapon}
  const rawName=w.key||w.name
- const weaponName=typeof rawName==='string'&&rawName!==g?.weaponId&&!/^weapon[_ -]?\d+$/i.test(rawName)?label(names.weapon,rawName):null
+ const weaponName=typeof rawName==='string'&&(Object.hasOwn(names.weapon,rawName)||rawName!==g?.weaponId&&!/^weapon[_ -]?\d+$/i.test(rawName))?label(names.weapon,rawName):null
  const shownWeapon=weaponName?w:{}
  if(weaponName){
   const row=el('span',null,'char-weapon visual-gear')
@@ -1549,12 +1759,13 @@ function gearCard(k,g,sim,members,calibration,offSetUpgrade){
   line.append(row)
  }
  heading.append(line);box.append(heading)
+ if(showsTravelerTraining(sim,k))box.append(el('p',travelerTrainingNotice,'note'))
  if(Number.isFinite(sim?.memberDps?.[k]))box.append(el('p','Личный DPS: '+fmt(sim.memberDps[k])+(Number.isFinite(sim.burstCasts?.[k])?' · ульт за '+sim.rounds+' круг(а): '+fmt(sim.burstCasts[k],2):''),'line'))
  const variants=sim?.sampleBurstVariants?.[k]
  if(k==='Flins'&&Number.isInteger(variants?.full)&&Number.isInteger(variants?.mini))box.append(el('p','Контрольный прогон: '+variants.full+' больших Q · '+variants.mini+' малых Q','line'))
  if(!g){box.append(el('p','Для персонажа нет назначенной экипировки.','note'));return box}
  const weaponLine=el('p',null,'line gear-weapon-detail')
- weaponLine.append(weaponIcon(shownWeapon),el('span','Оружие: '+(weaponName||'сведения недоступны')+(w.refinement?' R'+w.refinement:'')+(w.level?' · ур. '+w.level:'')+(w.location&&w.location!==k?' · снять с '+nameOf(w.location):'')))
+ weaponLine.append(weaponIcon(shownWeapon),el('span','Оружие: '+(weaponName||'сведения недоступны')+(w.refinement?' R'+w.refinement:'')+(w.level?' · ур. '+w.level:'')+(w.location&&!sameUiGearOwner(w.location,k)?' · снять с '+nameOf(w.location):'')))
  box.append(weaponLine)
  const ul=el('ul',null,'gear'), sets=new Map(), rvRows=[]
  let hasOffSetUpgrade=false
@@ -1568,22 +1779,23 @@ function gearCard(k,g,sim,members,calibration,offSetUpgrade){
   if(!art)item.append(el('span',id?'сведения недоступны':'не назначен'))
   else{
    rvRows.push({slot:s,art})
-   if(art.setKey)sets.set(art.setKey,(sets.get(art.setKey)||0)+1)
+   if(art.setKey&&(!uiPrayerCirclets.has(art.setKey)||s==='circlet'))sets.set(art.setKey,(sets.get(art.setKey)||0)+1)
    item.append(el('span',label(names.set,art.setKey)+' +'+(art.level??'?')+' · '+label(statNames,art.mainStatKey)))
    const ss=(Array.isArray(art.substats)?art.substats:[]).filter(x=>x.key).map(x=>label(statNames,x.key)+' '+fmt(x.value,1)+(x.key.endsWith('_')?'%':'')).join(' · ')
-   item.append(el('span',[ss,art.location&&art.location!==k?'снять с '+nameOf(art.location):''].filter(Boolean).join(' | '),'stats'))
+   item.append(el('span',[ss,art.location&&!sameUiGearOwner(art.location,k)?'снять с '+nameOf(art.location):''].filter(Boolean).join(' | '),'stats'))
    const offer=offSetUpgradeView(offSetUpgrade,art,k,s)
    if(offer){item.append(renderOffSetUpgrade(offer));hasOffSetUpgrade=true}
   }
   ul.append(li)
  }
- const setSummary=[...sets].filter(([,n])=>n>=2).sort((a,b)=>b[1]-a[1])
+ const setSummary=[...sets].filter(([key,n])=>n>=2||uiPrayerCirclets.has(key)).sort((a,b)=>b[1]-a[1])
  if(setSummary.length){
   const badges=el('span',null,'char-set')
   for(const [key,n] of setSummary){
    const b=el('span',null,'set-badge')
    const effectIgnored=n>=4&&g.uncreditedSet===key
-   b.append(relicIcon(key,'flower'),el('span',(effectIgnored?'4 предмета · ':(n>=4?'4':'2')+'× ')+label(names.set,key)))
+   const single=uiPrayerCirclets.has(key)
+   b.append(relicIcon(key,single?'circlet':'flower'),el('span',(effectIgnored?'4 предмета · ':(single?'1':n>=4?'4':'2')+'× ')+label(names.set,key)))
    if(effectIgnored)b.title='Выбраны за характеристики. Снижение Дендро сопротивления не помогает этому отряду.'
    badges.append(b)
   }
@@ -1592,7 +1804,25 @@ function gearCard(k,g,sim,members,calibration,offSetUpgrade){
  if(hasOffSetUpgrade)strip.append(el('span','Есть замена','off-set-upgrade-indicator'))
  line.append(strip);box.append(ul);const rv=artifactRvPanel(k,rvRows,w,members,calibration);if(rv)box.append(rv);return box
 }
-function appendRotationCode(container,rot){
+// Keep the human source notes next to the numbers: a verified simulator run
+// does not turn estimated implementation details into measured game facts.
+function appendRotationContext(container,rot,includeTitle=false){
+ if(!rot)return
+ if(includeTitle&&typeof rot.label==='string'&&rot.label)container.append(el('h4',rot.label,'rotation-title'))
+ if(typeof rot.description==='string'&&rot.description.trim())container.append(el('p',rot.description,'note'))
+ if(typeof rot.instructions==='string'&&rot.instructions.trim()&&rot.instructions!==rot.description)container.append(el('p',rot.instructions,'note'))
+ const author=rot.sourceAuthor??rot.author
+ if(typeof author==='string'&&author.trim())container.append(el('p','Автор источника: '+author,'note'))
+ const steps=Array.isArray(rot.steps)?rot.steps.filter(s=>typeof s?.character==='string'&&typeof s.actions==='string'&&s.actions.trim()):[]
+ if(steps.length){
+  const group=el('details',null,'rotation-human-steps'),ordered=el('ol')
+  group.append(el('summary','Порядок действий'))
+  for(const step of steps)ordered.append(el('li',nameOf(step.character)+' · '+step.actions))
+  group.append(ordered);container.append(group)
+ }
+}
+function appendRotationCode(container,rot,includeTitle=false){
+ appendRotationContext(container,rot,includeTitle)
  const code=typeof rot?.body==='string'&&rot.body.trim()?rot.body:null
  if(code){
   const pre=el('pre',null,'rotation-code')
@@ -1605,6 +1835,28 @@ function appendRotationCode(container,rot){
   if(derived)link.title='Гайд или комбо, на которых основан вариант. Последовательность собрана оптимизатором.'
   container.append(link)
  }
+}
+// A replay is independent of ranking/history, but the numbers still need
+// the same measured contract and exact context as the submitted scenario.
+function verifiedReplayReceipt(result,request,strict){
+ const m=result?.meta,r=result?.rotation,spec=request.customRotation,base=spec.baseId||null
+ const members=request.members,sameRoster=x=>Array.isArray(x)&&x.length===members.length&&new Set(x).size===members.length&&members.every(k=>x.includes(k))
+ if(m?.nativeRoundProof!==strict||m.rounds!==request.rounds||m.objective!==request.objective||m.freezable!==request.freezable||
+    m.targetLevel!==request.targetLevel||m.targetResistance!==request.targetResistancePct/100||
+    ![254123,...(strict?[]:[null])].includes(m.seed)||!Array.isArray(m.members)||m.members.length!==members.length||m.members.some((k,i)=>k!==members[i])||
+    !r||r.kind!=='custom'||r.baseId!==base||!(r.id==='custom-local'||base&&r.id===base)||!sameRoster(r.members)||typeof r.body!=='string')return null
+ // The server either retains the exact trusted source, or removes comments
+ // and canonicalizes repeat/parameter order in already validated input.
+ // This is response correlation, not a substitute for the server parser.
+ const raw=spec.body.trim(),normalized=raw.replace(/(?:\/\/|#)[^\r\n]*/g,'').trim().replace(/(:\s*\d+)(\s*)(\[[^\[\]]*\])/g,(_,repeat,gap,params)=>params+gap+repeat)
+ if(r.body.trim()!==raw&&r.body!==normalized)return null
+ const verified=(sim,id)=>typeof id==='string'&&sim?.supported===true&&sim.method==='gcsim'&&sim.profileId===id&&
+  sim.rounds===m.rounds&&sim.iterations===96&&sim.seed===m.seed&&sim.targetLevel===m.targetLevel&&sim.targetResistance===m.targetResistance&&
+  Number.isFinite(sim.dps)&&sim.dps>=0&&Number.isFinite(sim.duration)&&sim.duration>0&&
+  members.every(k=>Object.hasOwn(sim.memberDps||{},k)&&Number.isFinite(sim.memberDps[k])&&sim.memberDps[k]>=0)&&
+  (!strict||completeTeamResultProof({results:[{simulation:sim}]},true))
+ if(!verified(result.custom,r.id))return null
+ return {strict,reference:verified(result.reference,base)?result.reference:null}
 }
 function rotationEditor(rot,row,meta){
  if(!inventory||!Array.isArray(row?.members)||row.members.length!==4)return null
@@ -1632,7 +1884,15 @@ function rotationEditor(rot,row,meta){
  out.setAttribute('role','status');wrapper.append(out)
  const members=row.members
  const make=()=>({members:rot?.members??members,baseId:rot?.baseId??rot?.id??'',body:area.value})
- reset.onclick=()=>{area.value='';area.focus()}
+ let activeReplay=null
+ // A measured result is meaningful only for the submitted commands and
+ // number of rounds. Editing either invalidates even a completed replay.
+ function invalidateReplay(){
+  if(activeReplay){activeReplay.abort();out.textContent='Проверка остановлена.'}
+  else out.replaceChildren()
+ }
+ area.addEventListener('input',invalidateReplay);rounds.addEventListener('change',invalidateReplay)
+ reset.onclick=()=>{area.value='';invalidateReplay();area.focus()}
  addButton.onclick=()=>{
   if(!area.value.trim()){out.textContent='Вставь команды ротации.';return}
   const carry=$('carry').value
@@ -1653,23 +1913,30 @@ function rotationEditor(rot,row,meta){
  }
  runButton.onclick=async()=>{
   if(comparisonRunning){out.textContent='Дождись сравнения двух отрядов.';return}
-  if(running||teamPendingKey||liveReplays.size){out.textContent='Дождись завершения текущего расчёта.';return}
+  if(running||teamPendingKey||liveReplays.size||localInventoryBusy||teamHistoryLoading||scoreServiceChanged||!sharedInventoryFresh||!wrapper.isConnected){out.textContent='Дождись завершения текущего расчёта.';return}
   if(!area.value.trim()){out.textContent='Вставь команды ротации.';return}
-  const c=new AbortController();liveReplays.add(c);refreshSearchState();runButton.disabled=true;out.textContent='Проверяю сценарий с теми же вещами…'
+  const c=new AbortController(),original=inventory,rotation=make(),count=Number(rounds.value)
+  activeReplay=c;liveReplays.add(c);resultReplays.add(c);refreshSearchState();runButton.disabled=true;out.textContent='Проверяю сценарий с теми же вещами…'
+  const isCurrent=()=>activeReplay===c&&!c.signal.aborted&&wrapper.isConnected&&inventory===original&&sharedInventoryFresh&&!scoreServiceChanged&&area.value===rotation.body&&Number(rounds.value)===count
   try{
     const objective=meta?.objective||$('dps-goal').value
-    const body={inventory:goodForRequest(),carry:members[0],members,loadout:gear,customRotation:make(),rounds:Number(rounds.value),objective,
+    const body={inventory:goodForRequest(),carry:members[0],members,loadout:gear,customRotation:rotation,rounds:count,objective,
        targetLevel:meta?.targetLevel??100,targetResistancePct:Number.isFinite(meta?.targetResistance)?meta.targetResistance*100:10,freezable:meta?.freezable??false}
     const http=await scoreFetch('/api/team-optimizer/replay',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:c.signal})
     if(!http.headers.get('content-type')?.includes('json'))throw Error('Перезапусти локальный оптимизатор для проверки своей ротации.')
-    const r=await http.json();if(!http.ok)throw Error(r.error||'Локальный расчёт не завершился.')
+    const r=await http.json();if(!isCurrent()){if(!c.signal.aborted&&wrapper.isConnected)out.replaceChildren();return}
+    if(!http.ok)throw Error(r.error||'Локальный расчёт не завершился.')
     if(!r.custom?.supported)throw Error(r.custom?.reason||'Симулятор не смог выполнить эту цепочку.')
-    const compare=el('div',null,'compare-grid replay-grid'),original=r.reference?.supported?r.reference:null
+    const receipt=verifiedReplayReceipt(r,body,caps?.nativeRoundProof===true)
+    if(!receipt)throw Error('Локальный сервис вернул неполный результат.')
+    const compare=el('div',null,'compare-grid replay-grid'),original=receipt.reference
     if(original)compare.append(replayCard('Исходная ротация',original,objective))
     compare.append(replayCard('Моя ротация',r.custom,objective,original))
     out.replaceChildren(compare)
-  }catch(e){if(e?.name!=='AbortError')out.textContent='Проверка не завершилась: '+e.message}
-  finally{liveReplays.delete(c);runButton.disabled=false;refreshSearchState()}
+    if(r.reference!=null&&!original)out.append(el('p','Исходная ротация не подтверждена для этих условий.','note warn'))
+    if(!receipt.strict)out.append(el('p','Старый движок: все круги 96 прогонов не подтверждены.','note warn'))
+  }catch(e){if(isCurrent()&&e?.name!=='AbortError')out.textContent='Проверка не завершилась: '+e.message;else if(!c.signal.aborted&&wrapper.isConnected)out.replaceChildren()}
+  finally{activeReplay=null;resultReplays.delete(c);liveReplays.delete(c);runButton.disabled=false;refreshSearchState()}
  }
  return wrapper
 }
@@ -1678,7 +1945,7 @@ function renderRotation(rot,row,meta){
  box.setAttribute('aria-label','Ротация отряда')
  const head=el('div',null,'block-head')
  head.append(el('h3','Ротация'));box.append(head)
- appendRotationCode(box,rot)
+ appendRotationCode(box,rot,true)
  const editor=rotationEditor(rot,row,meta);if(editor)box.append(editor)
  return box
 }
@@ -1737,7 +2004,7 @@ function renderSimplerRotation(row,objective){
   if(!box.open||box.children.length>1)return
   const detail=el('div',null,'simpler-rotation-detail')
   if(a.reason)detail.append(el('p',a.reason,'note'))
-  appendRotationCode(detail,a.rotation)
+  appendRotationCode(detail,a.rotation,true)
   box.append(detail)
  })
  return box
@@ -1855,6 +2122,122 @@ function damageLeaderLabel(selected,leader,selectedDps,leaderDps){
 function otherDamageLeaderLabel(row){
  return verifiedOtherCarryRow(row)?damageLeaderLabel(memberKeys(row)[0],row.highestDpsCharacter,row.selectedCharacterDps,row.highestCharacterDps):null
 }
+// Explicit guide opt-in: separate local result, fresh owned gear, no mutation
+// of the displayed winning build, comparison slots, or saved project history.
+// A guide is offered only for the exact four matching owned heroes. Capability
+// negotiation keeps older servers that lack support views main-only.
+function guideChoicesForRoster(opts,m){
+ if(!Array.isArray(opts)||!Array.isArray(m)||m.length!==4||new Set(m).size!==4)return []
+ return opts.filter(x=>Array.isArray(x?.members)&&x.members.length===4&&new Set(x.members).size===4&&
+  x.members.every(k=>m.includes(k))&&(x.members[0]===m[0]||x.anySelected===true))
+}
+function guideChoiceEligible(choice,owned){
+ const min=choice?.requiresConstellations
+ if(min===undefined)return true
+ if(!min||typeof min!=='object'||Array.isArray(min)||!Array.isArray(owned?.characters))return false
+ return Object.entries(min).every(([k,v])=>choice.members?.includes(k)&&Number.isInteger(v)&&v>=1&&v<=6&&owned.characters.some(c=>c.key===k&&Number.isInteger(c.constellation)&&c.constellation>=v))
+}
+// This separate result never enters ordinary ranking or project history. Use
+// the same strict receipt and physical item checks as ordinary ranked cards.
+function validGuideResult(result,choice,payload,owned){
+ if(!guideChoiceEligible(choice,owned)||!result||result.guideId!==choice.id||result.objective!==payload.objective||
+   !Number.isInteger(result.tried)||result.tried<0||result.tried>12||!Number.isInteger(result.verified)||result.verified<0||result.verified>result.tried)return false
+ const v=result.selected,s=v?.simulation,r=v?.rotation,m=[payload.carry,...payload.locked]
+ if(v===null)return result.verified===0
+ if(!v||result.verified===0||!Array.isArray(v.members)||v.members.length!==4||new Set(v.members).size!==4||v.members[0]!==m[0]||!m.every(k=>v.members.includes(k))||
+  r?.id!==choice.id||r.source!==choice.source||r.kind!=='curated'||typeof r.body!=='string'||!r.body||!Array.isArray(r.members)||r.members.length!==4||r.members.some((k,i)=>k!==choice.members[i])||
+  s?.method!=='gcsim'||s.profileId!==choice.id||s.rounds!==payload.rounds||s.targetLevel!==payload.targetLevel||s.targetResistance!==payload.targetResistancePct/100||s.seed!==254123||
+  !Number.isFinite(s.duration)||s.duration<=0||!Number.isFinite(s.dps)||s.dps<=0||s.supported!==true||
+  !['main','other'].includes(v.role)||measuredPersonalRole(v)!==v.role||
+  !Number.isFinite(v.score)||v.score!==(payload.objective==='peak'?s.cumulativePeak?.dps:s.dps)||
+  !completeTeamResultProof({results:[v]},true)||!historyPhysicalRowsValid({results:[v]}))return false
+ const idx=uiInventoryIndexes(owned),slots=['flower','plume','sands','goblet','circlet']
+ return !!v.assignments&&m.every(k=>{const g=v.assignments[k];return g&&idx.weapons.has(String(g.weaponId))&&Array.isArray(g.artifactIds)&&g.artifactIds.length===5&&
+  g.artifactIds.every((id,i)=>id!=null&&idx.artifacts.get(String(id))?.slotKey===slots[i])})
+}
+function refreshGuideForm(){
+ const host=$('fixed-guide-picker');if(!host)return
+ const clear=()=>{host.guidePanel?.cancelGuide?.();host.guidePanel=null;host.replaceChildren()}
+ // A blank required resistance field is not 0% resistance. Fixed guides
+ // obey the same form constraints as ordinary optimization.
+ const context=()=>{
+  if(scoreServiceChanged||!caps?.guideGearOptions||caps.nativeRoundProof!==true||!isLocal||!inventory||!sharedInventoryFresh||$('mode').value!=='gear'||!$('query').checkValidity())return null
+  const m=[$('carry').value,...locks.map(s=>s.value)]
+  const objective=$('dps-goal').value,meta={rounds:Number($('rounds').value),targetLevel:Number($('target-level').value),targetResistance:Number($('target-resistance').value)/100,
+   freezable:$('freezable').value==='true',artifactLevelFilter:$('artifact-level-filter').checked}
+  return {m,meta,objective,key:JSON.stringify([m,objective,meta,excludedKeys()])}
+ }
+ const form=context()
+ if(!form){clear();host.hidden=true;delete host.dataset.key;delete host.guideInventory;return}
+ const {m,meta,objective,key}=form,original=inventory
+ if(host.dataset.key===key&&host.guideInventory===inventory)return
+ host.dataset.key=key;host.guideInventory=inventory
+ // Check the exact captured form on click and response, including number
+ // edits that have not emitted a change/blur event yet. Result-card guides
+ // deliberately use their own already measured conditions instead.
+ const panel=sourceGearPicker({members:m},meta,objective,false,()=>inventory===original&&context()?.key===key)
+ clear();host.hidden=!panel;host.guidePanel=panel
+ if(panel)host.append(panel)
+}
+function sourceGearPicker(row,meta,objective,resultBound=false,formMatches=null){
+ const m=(row.members??[]).map(x=>typeof x==='string'?x:x?.key),opts=caps?.guideGearOptions
+ if(!Array.isArray(opts)||caps.nativeRoundProof!==true||!isLocal||!sharedInventoryFresh||!inventory||m.some(k=>excludedKeys().includes(k)))return null
+ const matching=guideChoicesForRoster(opts,m),choices=matching.filter(c=>guideChoiceEligible(c,inventory))
+ if(!choices.length)return matching.some(c=>c.requiresConstellations?.Diona===6)?el('p','Для этого гайда требуется Диона C6.','note'):null
+ const panel=el('details',null,'guide-gear-picker'),sel=el('select'),button=el('button','Подобрать вещи по гайду','secondary'),out=el('div')
+ const labelBox=el('label','Ротация из гайда');labelBox.append(sel)
+ for(const c of choices)sel.append(new Option(c.label,c.id))
+ button.type='button';out.setAttribute('role','status')
+ panel.append(el('summary','Гайды: подобрать вещи под точную ротацию'),labelBox,button,out)
+ let active=null
+ panel.cancelGuide=()=>active?.abort()
+ sel.onchange=()=>out.replaceChildren()
+ button.onclick=async()=>{
+  if(active){active.abort();out.textContent='Проверка остановлена.';return}
+  if(formMatches&&!formMatches()){out.textContent='Параметры формы изменились. Выбери гайд заново.';return}
+  if(running||comparisonRunning||localInventoryBusy||teamHistoryLoading||scoreServiceChanged||liveReplays.size||!sharedInventoryFresh){out.textContent='Дождись завершения текущего расчёта.';return}
+  const original=inventory,id=sel.value,choice=choices.find(c=>c.id===id),controller=new AbortController()
+  if(!choice)return
+  active=controller;liveReplays.add(controller);guideReplays.add(controller);if(resultBound)resultReplays.add(controller);sel.disabled=true;button.textContent='Остановить проверку';refreshSearchState()
+  out.textContent='Проверяю гайд с вещами из этого инвентаря…'
+  try{
+   const payload={inventory:goodForRequest(),carry:m[0],locked:m.slice(1),excluded:excludedKeys(),mode:'gear',guideId:id,objective,rounds:meta?.rounds??2,
+    artifactLevelFilter:meta?.artifactLevelFilter!==false,freezable:meta?.freezable??true,targetLevel:meta?.targetLevel??100,targetResistancePct:Math.round((meta?.targetResistance??.1)*1000000)/10000}
+   const http=await scoreFetch('/api/team-optimizer/guide-gear',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),signal:controller.signal})
+   const result=await http.json()
+   if(controller.signal.aborted||original!==inventory||!panel.isConnected)return
+   if(formMatches&&!formMatches()){out.replaceChildren();return}
+   if(!http.ok||!validGuideResult(result,choice,payload,original))throw Error(result.error||'Не удалось проверить этот гайд.')
+   const v=result.selected
+   if(!v){out.textContent=!result.tried?'В инвентаре не нашлось полного подходящего комплекта.':result.reasons?.length===1&&result.reasons[0]==='required-burst-missing'?'На проверенных комплектах не хватило энергии для обязательной Q.':'На проверенных комплектах ротация не подтверждена.';return}
+   const sim=v.simulation
+   out.replaceChildren(el('p','Средний DPS: '+fmt(sim.dps)+' · '+fmt(sim.duration,1)+' с · '+sim.rounds+' кр.'+(Number.isFinite(sim.cumulativePeak?.dps)?' · пик: '+fmt(sim.cumulativePeak.dps):'')))
+   if(v.role==='other'){
+    const leader=m.reduce((a,k)=>sim.memberDps[k]>sim.memberDps[a]?k:a,m[0]),tag=damageLeaderLabel(m[0],leader,sim.memberDps[m[0]],sim.memberDps[leader]);if(tag)out.append(tag)
+   }
+   out.append(el('p','Подтверждено комплектов: '+result.verified+' / '+result.tried+'. Это отдельная проверка, не замена лидера.','note'))
+   appendRotationCode(out,v.rotation,true)
+   // Native IDs, not any stale embedded item labels, determine the displayed gear.
+   for(const k of v.members){const g=v.assignments[k];out.append(gearCard(k,{...g,weapon:undefined,artifacts:undefined},sim,v.members,null,null))}
+  }catch(e){if(original===inventory&&panel.isConnected){
+   if(formMatches&&!formMatches())out.replaceChildren()
+   else out.textContent=controller.signal.aborted?'Проверка остановлена.':'Проверка не завершилась: '+e.message
+  }}
+  finally{active=null;guideReplays.delete(controller);if(resultBound)resultReplays.delete(controller);liveReplays.delete(controller);button.textContent='Подобрать вещи по гайду';sel.disabled=false;refreshSearchState()}
+ }
+ return panel
+}
+function rerollUi(){
+ if(!artifactRerollUi)artifactRerollUi=createArtifactRerollUI({section:$('artifact-reroll-section'),document,
+  getInventory:()=>inventory,getRequestInventory:goodForRequest,getIndexes:uiInventoryIndexes,
+  nameOf,statName:key=>label(statNames,key),setName:key=>label(names.set,key),slotName:key=>slots[key]||key,relicIcon,
+  scoreFetch:(...args)=>scoreFetch(...args),available:()=>isLocal&&caps?.artifactReroll===true&&caps?.nativeRoundProof===true,
+  canRun:()=>isLocal&&!running&&!teamPendingKey&&!liveReplays.size&&!localInventoryBusy&&!teamHistoryLoading&&!comparisonRunning&&!scoreServiceChanged&&sharedInventoryFresh,
+  isFresh:()=>sharedInventoryFresh&&!scoreServiceChanged,
+  begin:c=>{liveReplays.add(c);resultReplays.add(c);refreshSearchState()},
+  end:c=>{liveReplays.delete(c);resultReplays.delete(c);refreshSearchState()}})
+ return artifactRerollUi
+}
 function resultBody(r,meta,objective,out){
  const members=memberKeys(r),sim=r.simulation,inner=el('div',null,'candidate-body')
  if(Number.isFinite(sim?.dps)){
@@ -1864,13 +2247,21 @@ function resultBody(r,meta,objective,out){
  const split=el('div',null,'candidate-split'), gear=el('div',null,'candidate-gear')
  const rotation=renderRotation(r.rotation||sim?.rotation,r,{...meta,objective}), alternatives=renderAlternatives(r.alternatives,objective,r,{...meta,objective})
  if(alternatives)rotation.append(alternatives)
+ const guide=typeof sourceGearPicker==='function'?sourceGearPicker(r,meta,objective,true):null;if(guide)rotation.append(guide)
+ if(Number.isSafeInteger(r.historyAlternativesOmitted)&&r.historyAlternativesOmitted>0)
+  rotation.append(el('p','В истории не сохранено других ротаций: '+r.historyAlternativesOmitted+'. Пересчитай для полного списка.','note warn'))
   const comparisonActions=crossComparisonActions(r,meta,out)
  if(comparisonActions)inner.append(comparisonActions)
+ if(typeof isLocal!=='undefined'&&isLocal&&typeof rerollAssignment==='function'&&rerollAssignment(r)){
+  const rerollButton=el('button','Реролл артефактов для этого отряда','secondary reroll-select-button')
+  rerollButton.type='button';rerollButton.onclick=()=>rerollUi().setRow(r,{...meta,objective},true)
+  inner.append(rerollButton)
+ }
  const rosterDraft=draftFromMeasuredRoster(out,members,sim)
  if(rosterDraft)rotation.append(rosterDraft)
  gear.append(el('h3','Оружие и артефакты'),teamCopyControl('Копировать сборку',()=>teamCopyLoadout(r,members,inventory).split('\n').map(line=>globalThis.GO_TEAM_I18N?.t?.(line)??line).join('\n')))
  for(const k of members)gear.append(gearCard(k,r.assignments?.[k],sim,members,
-   k===$('carry').value?meta?.rvCalibration:null,k===members[0]?r.offSetUpgrade:null))
+   k===$('carry').value?rvCalibrationForMetric(meta,objective):null,k===members[0]?r.offSetUpgrade:null))
  split.append(rotation,gear);inner.append(split)
  if(sim?.supported===true&&sim.iterations>=96&&Number.isFinite(sim.dps)){
   const dashboard=globalThis.GO_TEAM_DETAIL_DASHBOARD?.renderDetailDashboard(sim.detail,{document,nameOf,portrait:portraitAsset,peak:sim.cumulativePeak,targetLevel:sim.targetLevel??meta?.targetLevel,targetResistance:sim.targetResistance??meta?.targetResistance})
@@ -1890,13 +2281,24 @@ function canUseComparisonSlot(slot,id){
  if(comparisonProfile(otherComparisonSlot(slot))===id){status('Второй отряд должен быть из другого инвентаря. Очисти его место или переключись на другой.',true);return false}
  return true
 }
+// Completed or manually pinned snapshots satisfy a slot. A second pass must
+// calculate only unresolved plans, and never compare one profile with itself.
+function comparisonPendingPlans(){
+ const profiles=['A','B'].map(comparisonProfile)
+ if(profiles.some(p=>!p)||profiles[0]===profiles[1])return []
+ return ['A','B'].flatMap(slot=>comparisonPlans[slot]&&!comparisonSlots[slot]?[comparisonPlans[slot]]:[])
+}
 function renderComparisonQueueControls(){
  const group=$('cross-compare-queue-controls');if(!group)return
  group.hidden=embedded||!isLocal||!inventory||!localActive
  const enabled=!group.hidden&&!$('start').disabled&&(manualActive()||carryMode($('carry').value)!=='conditional')&&!comparisonRunning&&!!historyRevision()&&caps?.nativeRoundProof===true&&caps?.jobProgress===true
  for(const id of ['queue-compare-a','queue-compare-b'])$(id).disabled=!enabled
  const run=$('cross-compare-run')
- if(run)run.disabled=comparisonRunning||!comparisonPlans.A||!comparisonPlans.B||!!running||!!liveReplays.size||localInventoryBusy||scoreServiceChanged
+ if(run){
+  const pending=comparisonPendingPlans()
+  run.disabled=comparisonRunning||!pending.length||!!running||!!liveReplays.size||localInventoryBusy||scoreServiceChanged
+  run.textContent=pending.length===1?'Рассчитать оставшийся отряд':'Рассчитать оба по очереди'
+ }
 }
 function clearComparisonSlot(slot){
  if(comparisonRunning)return
@@ -1958,7 +2360,7 @@ function renderCrossProfileComparison(){
    else delta.append(el('p','Пик недоступен или параметры окна измерения отличаются.','note'))
   }
  }
- $('cross-compare-run').hidden=!comparisonPlans.A&&!comparisonPlans.B
+ $('cross-compare-run').hidden=!['A','B'].some(slot=>comparisonPlans[slot]&&!comparisonSlots[slot])
  $('cross-compare-cancel').hidden=!comparisonRunning
  $('cross-compare-progress').textContent=comparisonProgress
  renderComparisonQueueControls()
@@ -1990,18 +2392,21 @@ function queueComparisonPlan(slot){
  comparisonSlots[slot]=null
  comparisonPlans[slot]={slot,profileId:p.id,profileName:p.name,scope:teamResultCache.scopeId(),request:structuredClone(body),build:teamRecentBuild(),revision:historyRevision(),pins:locks.map(s=>s.value)}
  comparisonProgress='';renderCrossProfileComparison()
- status('Расчёт '+slot+' добавлен. '+(comparisonPlans[otherComparisonSlot(slot)]?'Можно рассчитать оба отряда по очереди.':'Переключись на другой инвентарь.'))
+ const pending=comparisonPendingPlans()
+ status('Расчёт '+slot+' добавлен. '+(pending.length===1?'Можно рассчитать оставшийся отряд.':pending.length===2?'Можно рассчитать оба отряда по очереди.':'Переключись на другой инвентарь.'))
 }
 async function comparisonFetch(revision,url,opts={}){
  if(opts.method!=='DELETE'&&(!revision||historyRevision()!==revision||scoreServiceChanged))throw Error('Версия оптимизатора изменилась. Обнови страницу.')
  const res=await fetch(url,{...opts,headers:{...opts.headers,'X-Optimizer-History-Revision':revision}})
- if(res.headers.get('X-Optimizer-History-Revision')!==revision&&(res.ok||res.status===409)){scoreServiceChanged=true;clearResult();refreshTeamRecent();throw Error('Версия оптимизатора изменилась. Обнови страницу.')}
+ if(res.headers.get('X-Optimizer-History-Revision')!==revision&&(res.ok||res.status===409)){markScoreServiceChanged();throw Error('Версия оптимизатора изменилась. Обнови страницу.')}
  return res
 }
 function confirmQueuedComparison(plan,out){
  const b=plan.request,m=out?.meta
- if(!validTeamSearchResponse(out)||m?.nativeRoundProof!==true||!completeTeamResultProof(out,true)||m.objective!==b.objective||
-  m.rounds!==b.rounds||m.freezable!==b.freezable||m.targetLevel!==b.targetLevel||m.targetResistance!==b.targetResistancePct/100)
+ // Queue responses belong to the captured inventory, never the currently
+ // open profile. Use the same strict live receipt contract as ordinary search
+ // before snapshotting or saving any row, including alternatives.
+ if(m?.nativeRoundProof!==true||!validLiveTeamSearchResponse(out,b)||!completeTeamResultProof(out,true))
   throw Error('Не подтверждены полный прогон или параметры расчёта.')
  const pick=role=>rankResultGroups(rankedResultGroups(out,role),b.objective).find(g=>resultMetric(g.leaders[b.objective],b.objective)>0)?.leaders[b.objective]
  const best=pick('main')??pick('other')
@@ -2030,22 +2435,22 @@ function mergeComparisonResultForProfile({hydrated=false}={}){
  return teamResultCache.recentRequest(key,p.snapshot.build)?key:null
 }
 async function startCrossComparison(){
- if(comparisonRunning||running||liveReplays.size||localInventoryBusy||scoreServiceChanged||!comparisonPlans.A||!comparisonPlans.B||
-  comparisonPlans.A.profileId===comparisonPlans.B.profileId||!historyRevision())return
- const plans=[comparisonPlans.A,comparisonPlans.B]
- if(plans.some(p=>p.build!==teamRecentBuild()||p.revision!==historyRevision()||!localProfiles.some(x=>x.id===p.profileId))){
+ if(comparisonRunning||running||liveReplays.size||localInventoryBusy||scoreServiceChanged||!historyRevision())return
+ const plans=comparisonPendingPlans()
+ if(!plans.length)return
+ if(plans.some(p=>p.build!==teamRecentBuild()||p.revision!==historyRevision()||!localProfiles.some(x=>x.id===p.profileId))||
+  ['A','B'].some(slot=>comparisonSlots[slot]&&(comparisonSlots[slot].build!==teamRecentBuild()||!localProfiles.some(x=>x.id===comparisonSlots[slot].profileId)))){
   comparisonProgress='Сохранённые параметры устарели. Добавь оба расчёта заново.';renderCrossProfileComparison();return
  }
- comparisonSlots.A=comparisonSlots.B=null
- for(const p of plans)comparisonQueuedResults.delete(p.profileId)
+ for(const p of plans){comparisonSlots[p.slot]=null;comparisonQueuedResults.delete(p.profileId)}
  let comparisonHistorySaveFailed=false
- comparisonRunning=true;comparisonProgress='Готовлю расчёт A… Настройки обоих отрядов зафиксированы.';renderLocalProfiles();renderCrossProfileComparison()
+ comparisonRunning=true;comparisonProgress=plans.length===1?'Готовлю оставшийся расчёт… Первый результат сохранён.':'Готовлю расчёт A… Настройки обоих отрядов зафиксированы.';renderLocalProfiles();renderCrossProfileComparison()
  try{
-  const queue=createComparisonQueue(plans,{run:async(plan,{signal,index})=>{
+  const queue=createComparisonQueue(plans,{allowSingle:plans.length===1,run:async(plan,{signal,index})=>{
    const out=await runComparisonJob(plan,{signal,index,scoreFetch:(url,opts)=>comparisonFetch(plan.revision,url,opts),onProgress:job=>{
     if(!comparisonRunning)return
     const count=Number.isFinite(job.done)&&Number.isFinite(job.total)&&job.total>0?' · '+fmt(job.done)+' / '+fmt(job.total):''
-    comparisonProgress='Отряд '+plan.slot+' ('+(index+1)+' из 2): '+(job.label||'Расчёт')+count
+    comparisonProgress='Отряд '+plan.slot+' ('+(index+1)+' из '+plans.length+'): '+(job.label||'Расчёт')+count
     $('cross-compare-progress').textContent=comparisonProgress
    }})
    const confirmed=confirmQueuedComparison(plan,out)
@@ -2058,8 +2463,8 @@ async function startCrossComparison(){
    }
    return confirmed
   },onProgress:state=>{
-   for(const {plan,result} of state.results??[]){comparisonSlots[plan.slot]=result.snapshot;if(result.compact){comparisonQueuedResults.delete(plan.profileId);comparisonQueuedResults.set(plan.profileId,result);while(comparisonQueuedResults.size>2)comparisonQueuedResults.delete(comparisonQueuedResults.keys().next().value)}}
-   if(state.status==='running')comparisonProgress='Расчёт '+state.plan.slot+' ('+(state.index+1)+' из 2)…'
+   for(const {plan,result} of state.results??[]){comparisonSlots[plan.slot]=result.snapshot;comparisonPlans[plan.slot]=null;if(result.compact){comparisonQueuedResults.delete(plan.profileId);comparisonQueuedResults.set(plan.profileId,result);while(comparisonQueuedResults.size>2)comparisonQueuedResults.delete(comparisonQueuedResults.keys().next().value)}}
+   if(state.status==='running')comparisonProgress='Расчёт '+state.plan.slot+' ('+(state.index+1)+' из '+plans.length+')…'
    if(state.status==='cancelling')comparisonProgress='Останавливаю сравнение…'
    if(state.status==='failed')comparisonProgress='Сравнение не завершено, отряд '+(state.plan?.slot??'?')+': '+(state.error?.message||'Ошибка симулятора.')
    renderCrossProfileComparison()
@@ -2156,19 +2561,21 @@ function renderConditionalResults(out){
  section.hidden=rows.length===0&&!uncomputed&&!omitted;listNode.replaceChildren()
  for(const r of rows){
   const details=el('details',null,'conditional-card'),summary=el('summary'),party=el('span',null,'candidate-names')
-  const unmet=new Map(r.unmetConstellations.map(x=>[x.character,x]))
-  for(const k of memberKeys(r)){
+  const unmet=new Map(r.unmetConstellations.map(x=>[x.character,x])),members=memberKeys(r)
+  const diagnosis=r.simulation?.diagnostic,hasDiagnostic=diagnosis?.supported===true&&Number.isFinite(diagnosis.dps)&&diagnosis.dps>0&&completeTeamResultProof({results:[{...r,simulation:diagnosis}]},true)
+  const modeledTraveler=hasDiagnostic&&members.find(k=>diagnosis.travelerTraining?.character===k&&showsTravelerTraining(diagnosis,k))
+  for(const k of members){
    const member=person(k,'span','party-member'),need=unmet.get(k)
    if(need){
     const badge=el('span','C'+need.current+' → C'+need.required,'conditional-badge')
     badge.title='Требуется C'+need.required+' для ротации';member.append(badge)
    }
+   if(k===modeledTraveler)member.append(travelerSummaryBadge(diagnosis,k))
    party.append(member)
   }
   const head=el('span',null,'conditional-head');head.append(party)
-  const diagnosis=r.simulation?.diagnostic,hasDiagnostic=diagnosis?.supported===true&&Number.isFinite(diagnosis.dps)&&diagnosis.dps>0&&completeTeamResultProof({results:[{...r,simulation:diagnosis}]},true)
   const value=el('span',null,'conditional-dps')
-  value.append(el('span',hasDiagnostic?'Условный DPS на текущих созвездиях:':'Без DPS'))
+  value.append(el('span',hasDiagnostic?(modeledTraveler?'Условный DPS с моделью Путешественника C6:':'Условный DPS на текущих созвездиях:'):'Без DPS'))
   if(hasDiagnostic){value.append(el('strong',fmt(diagnosis.dps)+' DPS'));if(Number.isFinite(diagnosis.duration)&&Number.isInteger(diagnosis.rounds))value.append(el('span','Кругов: '+diagnosis.rounds+' · '+fmt(diagnosis.duration)+' с'))}
   head.append(value);summary.append(head);details.append(summary)
   const requirements=el('div',null,'conditional-requirements')
@@ -2184,11 +2591,23 @@ function renderConditionalResults(out){
     typeof diagnosis?.reasonCode==='string'&&diagnosis.reasonCode?diagnosis.reasonCode:'Расчёт ротации не выполнен.','note warn'))
   }
   if(r.rotation?.label)body.append(el('h3',r.rotation.label))
+  appendRotationContext(body,r.rotation)
   if(typeof r.rotation?.body==='string'&&r.rotation.body.trim()){
    const pre=el('pre',null,'rotation-code');pre.append(el('code',r.rotation.body));body.append(pre)
   }
   if(typeof r.rotation?.source==='string'&&/^https:\/\//.test(r.rotation.source)){
    const source=el('a','Источник ротации','source');source.href=r.rotation.source;source.target='_blank';source.rel='noopener noreferrer';body.append(source)
+  }
+  // Show the exact owned build that produced the diagnostic, not a projected
+  // future constellation build. Reuse row-level history admission to reject
+  // missing strict receipts and shared/incomplete physical assignments.
+  if(hasDiagnostic&&historyConditionalRows({conditionalResults:[r]}).length){
+   const gear=el('details',null,'conditional-loadout')
+   gear.append(el('summary','Экипировка условного расчёта'),el('p',modeledTraveler?
+    'Показаны вещи и личный DPS. Остальные герои на текущих созвездиях, Путешественник в модели C6. Отряд не входит в рейтинг.':
+    'Показаны вещи и личный DPS на текущих созвездиях; отряд не входит в рейтинг.','note warn'))
+   for(const k of members)gear.append(gearCard(k,r.assignments[k],diagnosis,members,null,null))
+   body.append(gear)
   }
   details.append(body);details.open=!hasDiagnostic;listNode.append(details)
  }
@@ -2196,20 +2615,40 @@ function renderConditionalResults(out){
  if(omitted)listNode.append(el('p','В истории не сохранено условных расчётов: '+omitted+'. Пересчитай для всех проверок.','note warn'))
  return rows.length>0
 }
+// Keep only view preferences, never result objects, scoped by the exact
+// inventory/revision/request cache key. Repeated searches preserve the chosen
+// tab and sorting; unrelated requests use their own defaults.
+const exactResultViews=new Map()
 function render(out){
+ abortResultReplays();if(typeof artifactRerollUi!=='undefined')artifactRerollUi?.clear()
  $('result-area').hidden=false;$('results').replaceChildren();$('job-progress').hidden=true
  $('result-ranking')?.remove();$('result-role-tabs')?.remove();$('results').removeAttribute('role');$('results').removeAttribute('aria-labelledby')
  const hasConditional=renderConditionalResults(out)
- const meta=out.meta||{}
- let metric=meta.objective==='peak'?'peak':'average',role='main'
+ const meta=out.meta||{},viewKey=typeof teamRenderedKey==='string'?teamRenderedKey:null
+ const prior=viewKey?exactResultViews.get(viewKey):null
+ const buckets={main:rankedResultGroups(out),other:rankedResultGroups(out,'other')},more=$('show-more')
+ const measured=key=>buckets[key].some(({leaders})=>leaders.peak||leaders.average)
+ const hasDps=measured('main')||measured('other')
+ // Never show an empty default tab when the other role has proved scores.
+ // Both tabs remain available, including an explicit click on the empty role.
+ let role=['main','other'].includes(prior?.role)&&measured(prior.role)?prior.role:measured('main')?'main':measured('other')?'other':'main'
+ let metric=['average','peak'].includes(prior?.metric)?prior.metric:meta.objective==='peak'?'peak':'average'
  activeResultRole=role;activeResultMetric=metric
+ function rememberView(){
+  if(!hasDps||!viewKey||typeof teamRenderedKey==='undefined'||teamRenderedKey!==viewKey)return
+  exactResultViews.delete(viewKey);exactResultViews.set(viewKey,{role,metric})
+  while(exactResultViews.size>24)exactResultViews.delete(exactResultViews.keys().next().value)
+ }
  const coverage=$('result-coverage')
  coverage.hidden=!Number.isInteger(meta.teamCandidates)||!Number.isInteger(meta.rostersConfirmed)
  coverage.textContent=coverage.hidden?'':'Составов в поиске: '+meta.teamCandidates+' · подтверждено: '+meta.rostersConfirmed
- const buckets={main:rankedResultGroups(out),other:rankedResultGroups(out,'other')},more=$('show-more')
- const hasDps=Object.values(buckets).some(groups=>groups.some(({leaders})=>leaders.peak||leaders.average))
  const forView=()=>{const rows=rankResultGroups(buckets[role],metric);return meta.historyTopFive===true?rows.slice(0,5):rows}
  let ordered=forView(),shown=0
+ function selectDefaultReroll(){
+  if(typeof isLocal==='undefined'||!isLocal||typeof rerollAssignment!=='function'||typeof rerollUi!=='function')return
+  const candidate=ordered.map(({rows,leaders})=>leaders[metric]||leaders.average||rows[0]).find(rerollAssignment)
+  rerollUi().setRow(candidate||null,{...meta,objective:metric})
+ }
  function renderEmptyRole(){
   if(!ordered.length)$('results').append(el('p',role==='main'?'Нет подтверждённых отрядов, где выбранный герой лидирует по урону.':'Нет подтверждённых отрядов, где другой герой наносит больше урона.','note role-empty'))
  }
@@ -2226,9 +2665,15 @@ function render(out){
    const head=el('span',null,'candidate-head'),party=el('span',null,'candidate-names'),sums=el('span',null,'candidate-dps')
    const score=resultMetric(r,metric)
    party.append(el('span',(shown+i+1)+'.','party-index'))
-   party.append(...members.map(k=>person(k,'span','party-member')))
-   const sim=r.simulation
-   sums.append(resultMetric(r,'average')>0?dpsLabels(sim,metric,score>0):el('span','Без DPS','no-dps'))
+   const sim=r.simulation,measured=resultMetric(r,'average')>0
+   for(const k of members){
+    const member=person(k,'span','party-member')
+    if(measured&&sim?.travelerTraining?.character===k){
+     const badge=travelerSummaryBadge(sim,k);if(badge)member.append(badge)
+    }
+    party.append(member)
+   }
+   sums.append(measured?dpsLabels(sim,metric,score>0):el('span','Без DPS','no-dps'))
    head.append(party,sums);const roleLabel=otherDamageLeaderLabel(r);if(roleLabel)head.append(roleLabel);summary.append(head);det.open=shown+i===0;det.append(summary);firstNew??=summary
    hydrateWhenOpen(det,()=>{
     const measured=resultMetric(r,'average')>0
@@ -2263,9 +2708,9 @@ function render(out){
   const tabButtons=new Map()
   const selectRole=next=>{
    if(next===role)return
-   role=next;activeResultRole=role
+   role=next;activeResultRole=role;rememberView()
    for(const [id,b] of tabButtons){b.setAttribute('aria-selected',String(role===id));b.tabIndex=role===id?0:-1}
-   $('results').setAttribute('aria-labelledby','result-role-'+role);ordered=forView();shown=0;$('results').replaceChildren();page();saveVisibleGoView(metric)
+   $('results').setAttribute('aria-labelledby','result-role-'+role);ordered=forView();shown=0;abortResultReplays();$('results').replaceChildren();page();saveVisibleGoView(metric);selectDefaultReroll()
   }
   for(const [key,label] of [['main','Выбранный герой лидирует'],['other','Другой герой наносит больше урона']]){
    const button=el('button',null,'result-role-button');button.type='button';button.id='result-role-'+key;button.setAttribute('role','tab');button.setAttribute('aria-selected',String(role===key));button.setAttribute('aria-controls','results');button.tabIndex=role===key?0:-1
@@ -2286,17 +2731,17 @@ function render(out){
    buttons.set(key,button);control.append(button)
    button.onclick=()=>{
     if(metric===key)return
-    metric=key;activeResultMetric=metric;saveVisibleGoView(metric)
+    metric=key;activeResultMetric=metric;rememberView();saveVisibleGoView(metric)
     for(const [id,b] of buttons)b.setAttribute('aria-pressed',String(metric===id))
     ordered=forView()
     const batch=Math.max(shown,20);shown=0
-    $('results').replaceChildren();page(false,batch)
+    abortResultReplays();$('results').replaceChildren();page(false,batch);selectDefaultReroll()
    }
   }
   bar.append(label,control);$('results').before(bar)
  }
- more.onclick=()=>page(true);page()
- lastResults=out;$('save').hidden=!hasDps&&!hasConditional;saveVisibleGoView(hasDps?metric:null)
+ more.onclick=()=>page(true);page();selectDefaultReroll()
+ lastResults=out;$('save').hidden=!hasDps&&!hasConditional;rememberView();saveVisibleGoView(hasDps?metric:null)
  if(!hasDps&&hasConditional){status('Есть условные ротации без подтверждённого DPS.')
  }else if(!hasDps){
   const key=$('carry').value
@@ -2473,19 +2918,21 @@ function teamSearchRequest(){
  return {inventory:goodForRequest(),...(customRotation?{customRotation}:{}),carry,locked:fixed,excluded:excludedKeys(),rounds:Number($('rounds').value),objective:$('dps-goal').value,rvPrior:$('rv-prior-search').checked,artifactLevelFilter:$('artifact-level-filter').checked,targetLevel:Number($('target-level').value),targetResistancePct:Number($('target-resistance').value),mode:useManual?'gear':$('mode').value,freezable:$('freezable').value==='true'}
 }
 $('query').addEventListener('submit',async e=>{
- e.preventDefault();if(!teamCapabilitiesSettled||!caps?.mainDpsRequired||!inventory||!sharedInventoryFresh||!isLocal||running||localInventoryBusy||comparisonRunning||liveReplays.size||teamHistoryLoading)return
+ e.preventDefault();if(scoreServiceChanged){markScoreServiceChanged();return}
+ if(!teamCapabilitiesSettled||!caps?.mainDpsRequired||!inventory||!sharedInventoryFresh||!isLocal||running||localInventoryBusy||comparisonRunning||liveReplays.size||teamHistoryLoading)return
  const fixed=locks.map(s=>s.value).filter(Boolean)
  const carry=$('carry').value, selected=carryMode(carry), useManual=manualActive()
  if(fixedActive()&&fixed.length!==3){status('Выбери трёх союзников.',true);return}
  if(selected==='unavailable'||selected==='empty'||useManual&&!supportsManual(carry))return
  const manual=useManual?$('manual-rotation').value.trim():''
  if(useManual&&!manual){status('Вставь команды ротации.',true);return}
- const customRotation=manual?{members:[carry,...fixed],body:manual}:customMatches()?customNext.spec:null
+ // Reject an invalid or stale form before hiding the current result or
+ // displaying progress. This path never created a server job.
+ const body=teamSearchRequest()
+ if(!body)return
  const g=++generation;running=new AbortController();clearResult();$('cancel').hidden=false;refreshLocks()
  if(caps?.jobProgress){status('');renderJob({state:'queued',label:'Подготовка'})}else status('Идёт поиск…')
  try{
-  const body=teamSearchRequest()
-  if(!body)return
   const requestKey=teamResultCache.key(body,teamRecentBuild()), rawPins=locks.map(s=>s.value)
   teamPendingKey=requestKey
   const signal=running.signal
@@ -2496,7 +2943,7 @@ $('query').addEventListener('submit',async e=>{
     if(!res.headers.get('content-type')?.includes('json'))throw Error('Локальный сервис не ответил JSON. Перезапусти Start-Team-Optimizer.bat.')
     out=await res.json();if(!res.ok)throw Error(showObject(out.error)||'Не удалось получить результаты ('+res.status+').')
   }
-  if(!validTeamSearchResponse(out))throw Error('Локальный сервис вернул неполный результат.')
+  if(!validLiveTeamSearchResponse(out,body))throw Error('Локальный сервис вернул неполный результат.')
   // An already open tab may still carry the previous server's capabilities
   // after the local engine is replaced. Don't display or cache the result
   // using an obsolete proof contract, even if build and inventory match.

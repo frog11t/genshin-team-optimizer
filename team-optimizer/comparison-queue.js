@@ -29,22 +29,22 @@ function notify(callback, ...args) {
 }
 
 /**
- * Start only two independent plans, one after the other. The caller owns
+ * Start two independent plans sequentially, or one explicit remaining plan. The caller owns
  * request validation and verification of measured simulator results.
  *
  * run(plan, { signal, index }) must resolve a verified result, or throw.
  * cancel() is cooperative: the queue waits for run to settle before becoming
  * cancelled. It will never launch the second job after an abort or error.
  */
-export function createComparisonQueue(plans, { run, onProgress = () => {} } = {}) {
-  if (!Array.isArray(plans) || plans.length !== 2) throw new TypeError('Exactly two comparison plans required.')
+export function createComparisonQueue(plans, { run, onProgress = () => {}, allowSingle = false } = {}) {
+  if (!Array.isArray(plans) || plans.length !== 2 && !(allowSingle === true && plans.length === 1)) throw new TypeError('Exactly two comparison plans required unless resuming a single remaining plan.')
   if (typeof run !== 'function') throw new TypeError('Comparison runner required.')
   if (typeof onProgress !== 'function') throw new TypeError('Invalid progress callback.')
   for (const plan of plans) {
     if (!object(plan) || typeof plan.profileId !== 'string' || !plan.profileId.trim() || !object(plan.request))
       throw new TypeError('A profile ID and request snapshot are required.')
   }
-  if (plans[0].profileId === plans[1].profileId) throw new TypeError('Choose two different inventories.')
+  if (plans.length === 2 && plans[0].profileId === plans[1].profileId) throw new TypeError('Choose two different inventories.')
   const steps = snapshot(plans)
   const controller = new AbortController()
   let state = 'idle', promise = null, index = -1, entries = []

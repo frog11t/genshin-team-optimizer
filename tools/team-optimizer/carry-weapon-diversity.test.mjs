@@ -62,3 +62,21 @@ test('real search route promotes only 96-run confirmed legal main-weapon improve
  assert(result.meta.carryWeaponProposed>0)
  assert(result.meta.carryWeaponConfirmed>0)
 })
+
+test('a second physical copy producing identical engine input cannot consume the last diversity probe',async()=>{
+ const {buildSimConfig}=await import('../../libs/gi/team-optimizer-core/sim-adapter.mjs')
+ const clone={...weapons[0],id:'jade-spare',location:''}
+ const other=makeWeapon('ApprenticesNotes','distinct','',false,1,0)
+ const inv={...inventory,weapons:[...weapons.slice(0,4),clone,other]}
+ const swap=w=>({...baseline,[carry]:{...baseline[carry],weaponId:w.id,weapon:w}})
+ const fixedProfile={id:'owned-weapon-sanity',members,active:'neuvillette',kind:'curated',body:'neuvillette skill;'}
+ const config=loadout=>{const r=buildSimConfig({inventory:inv,loadout,members,fixedProfile,rounds:2,iterations:96});assert.equal(r.supported,true,r.reason);return r.config}
+ assert.equal(config(baseline),config(swap(clone)))
+ assert.notEqual(config(baseline),config(swap(other)))
+ const candidates=()=>proposeCarryWeaponDiversity(inv,anchor,carry,{options,limit:1}).map(x=>x.assignments[carry].weaponId)
+ assert.deepEqual(candidates(),['distinct'])
+ // Distinct refinement and level/ascension are real test candidates. Do not
+ // suppress a same-name R5 if the equipped copy is R1.
+ clone.refinement=5;assert.deepEqual(candidates(),['jade-spare'])
+ clone.refinement=1;clone.level=80;clone.ascension=5;assert.deepEqual(candidates(),['jade-spare'])
+})

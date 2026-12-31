@@ -1,6 +1,7 @@
 /* English labels for simulator progress, errors and sourced rotation metadata. No scoring logic. */
 window.GO_I18N_DICTIONARIES ??= [];
 window.GO_I18N_DICTIONARIES.push({ exact: {
+  "Для этой ротации нужна версия движка с правильными частицами, C6 и бонусом Звёздного рассеивания Весны.": "This rotation requires an engine revision with Vesna’s corrected particle generation, C6 and Stellar Swirl bonus.",
   "Некорректное поле: ": "Invalid field: ",
   "Своя ротация привязана к этому составу из четырёх героев.": "This custom rotation is tied to this four-character team.",
   "Некорректный исходный сценарий.": "Invalid base rotation.",
@@ -294,6 +295,7 @@ window.GO_I18N_DICTIONARIES.push({ exact: {
 }, patterns: [
 [/^В расчётах пропускаются некорректные вещи \(артефакты: (\d+), оружие: (\d+)\)\. Остальной инвентарь доступен\.$/u,'Invalid items excluded from calculation (artifacts: $1, weapons: $2). The rest of the inventory remains available.'],
 [/Некорректное поле: ([A-Za-z]\w{1,78} constellation \(C0–C6\)\.)/gu,'Invalid field: $1'],
+[/Базовый талант выше доступного: ([A-Za-z]\w{1,78}) (auto|skill|burst) \((\d+)\); максимум (\d+) при фазе возвышения (\d+)\./gu,'Base talent exceeds the available level: $1 $2 ($3); maximum $4 at Ascension $5.'],
 [/Некорректный базовый талант: ([A-Za-z]\w{1,78}) (auto|skill|burst) \(1–10\)\./gu,'Invalid base talent: $1 $2 (1–10).'],
 [/Повторная запись персонажа с разными параметрами: ([A-Za-z]\w{1,78})\./gu,'Conflicting duplicate character entry: $1.'],
 [new RegExp("^Некорректное поле: (.+)$", "u"),"Invalid field: $1"],
@@ -301,6 +303,7 @@ window.GO_I18N_DICTIONARIES.push({ exact: {
 [new RegExp("^Нет списка (.+)$", "u"),"Missing $1 list"],
 [new RegExp("^Неоднозначный ID в инвентаре: (.+)$", "u"),"Duplicate inventory ID: $1"],
 [new RegExp("^Уровень выше заявленной фазы возвышения: (.+)$", "u"),"Level exceeds the specified Ascension phase: $1"],
+[new RegExp("^После 90-го уровня персонажу доступны только 95-й и 100-й: (.+)$", "u"),"After Level 90, the only available character levels are 95 and 100: $1"],
 [new RegExp("^Уровень ниже заявленной фазы возвышения: (.+)$", "u"),"Level is below the specified Ascension phase: $1"],
 [new RegExp("^Недопустимый главный стат: (.+)$", "u"),"Invalid main stat: $1"],
 [new RegExp("^Некорректный допстат артефакта: (.+)$", "u"),"Invalid artifact substat: $1"],

@@ -1,0 +1,153 @@
+--- a/internal/characters/columbina/skill.go
++++ b/internal/characters/columbina/skill.go
+@@ -81,10 +81,8 @@
+ 		if !c.StatusIsActive(skillKey) {
+ 			return
+ 		}
+-		c.AddStatus(gravityKey, 2*60, false)
+-		if !c.gravityTask {
+-			c.gravityAccum()
+-		}
++		// Assign the triggering Lunar type before starting the immediate tick.
++		// An expired Omen can otherwise accumulate using a stale type (or none).
+ 		switch atk.Info.AttackTag {
+ 		case attacks.AttackTagDirectLunarCharged, attacks.AttackTagReactionLunarCharge:
+ 			c.gravityLastReaction = info.ReactionTypeLunarCharged
+@@ -92,6 +90,10 @@
+ 			c.gravityLastReaction = info.ReactionTypeLunarBloom
+ 		case attacks.AttackTagDirectLunarCrystallize, attacks.AttackTagReactionLunarCrystallize:
+ 			c.gravityLastReaction = info.ReactionTypeLunarCrystallize
++		}
++		c.AddStatus(gravityKey, 2*60, false)
++		if !c.gravityTask {
++			c.gravityAccum()
+ 		}
+ 	}, "columbina-gravity-on-dmg")
+ }
+--- /dev/null
++++ b/internal/characters/columbina/gravity_order_test.go
+@@ -0,0 +1,124 @@
++package columbina
++
++import (
++	"fmt"
++	"math"
++	"testing"
++
++	"github.com/genshinsim/gcsim/pkg/avatar"
++	"github.com/genshinsim/gcsim/pkg/core"
++	"github.com/genshinsim/gcsim/pkg/core/action"
++	"github.com/genshinsim/gcsim/pkg/core/attacks"
++	"github.com/genshinsim/gcsim/pkg/core/attributes"
++	"github.com/genshinsim/gcsim/pkg/core/combat"
++	"github.com/genshinsim/gcsim/pkg/core/event"
++	"github.com/genshinsim/gcsim/pkg/core/info"
++	"github.com/genshinsim/gcsim/pkg/core/keys"
++	"github.com/genshinsim/gcsim/pkg/enemy"
++	"github.com/genshinsim/gcsim/pkg/testhelper"
++)
++
++// Each direct Lunar hit goes through the real attack queue and enemy damage
++// event while the actual cast Gravity Ripple is active. No synthetic event
++// emission or manual gravity/type setup. The first tick must belong to the
++// damage type that activated New Moon's Omen, including after a previous Omen.
++func TestDirectLunarDamageStartsCorrectGravityBucket(t *testing.T) {
++	testhelper.RegisterTestWeapon()
++	tags := []attacks.AttackTag{
++		attacks.AttackTagDirectLunarCharged,
++		attacks.AttackTagDirectLunarBloom,
++		attacks.AttackTagDirectLunarCrystallize,
++	}
++	elems := []attributes.Element{attributes.Electro, attributes.Dendro, attributes.Geo}
++	for _, cons := range []int{0, 2, 6} {
++		for _, count := range []int{1, 2} {
++			for _, seed := range []int64{1, 7, 23} {
++				for first := range tags {
++					t.Run(fmt.Sprintf("C%d/%d-target/seed%d/type%d", cons, count, seed, first), func(t *testing.T) {
++						c, err := core.New(core.Opt{Seed: seed, Debug: true})
++						if err != nil {
++							t.Fatal(err)
++						}
++						c.Combat.SetPlayer(avatar.New(c, info.Point{}, 1))
++						var targets []*enemy.Enemy
++						for range count {
++							e := enemy.New(c, info.EnemyProfile{Level: 100, Resist: make(map[attributes.Element]float64), Pos: info.Coord{R: 1}})
++							c.Combat.AddEnemy(e)
++							targets = append(targets, e)
++						}
++						p := testhelper.DefaultProfile(keys.Columbina, testhelper.TestWeaponKey)
++						p.Base.Ascension = 6
++						p.Base.Cons = cons
++						if _, err = c.AddChar(p); err != nil {
++							t.Fatal(err)
++						}
++						c.Player.SetActive(0)
++						c.Combat.DefaultTarget = targets[0].Key()
++						if err = c.Init(); err != nil {
++							t.Fatal(err)
++						}
++						ch := c.Player.ByIndex(0).Character.(*char)
++						advance := func(n int) {
++							for range n {
++								c.F++
++								c.Tick()
++							}
++						}
++						advance(1)
++						if err = c.Player.Exec(action.ActionSkill, keys.Columbina, nil); err != nil {
++							t.Fatal(err)
++						}
++						advance(25)
++						if !ch.StatusIsActive(skillKey) || ch.gravityTask || ch.totalGravity() != 0 {
++							t.Fatalf("unexpected starting state: skill=%v task=%v bucket=%v", ch.StatusIsActive(skillKey), ch.gravityTask, ch.gravity)
++						}
++						step := .5
++						if cons >= 2 {
++							step *= 1.34
++						}
++						apply := func(idx int) {
++							t.Helper()
++							before := ch.gravity
++							if ch.gravityTask {
++								t.Fatal("gravity timer must be idle")
++							}
++							hits := 0
++							c.Events.Subscribe(event.OnEnemyDamage, func(args ...any) {
++								atk := args[1].(*info.AttackEvent)
++								if atk.Info.Abil != "regression direct lunar" {
++									return
++								}
++								hits++
++								for j := range before {
++									want := before[j]
++									if j == idx {
++										want += step
++									}
++									if math.Abs(ch.gravity[j]-want) > 1e-8 {
++										t.Errorf("direct type %d bucket %d first tick: got %.5f, want %.5f (before %.5f)", idx, j, ch.gravity[j], want, before[j])
++									}
++								}
++							}, "columbina-gravity-order-observer")
++							c.QueueAttack(info.AttackInfo{ActorIndex: 0, Abil: "regression direct lunar", AttackTag: tags[idx], Element: elems[idx], Durability: 0, UseHP: true, Mult: 0.1, ICDTag: attacks.ICDTagNone, IgnoreDefPercent: 1}, combat.NewSingleTargetHit(targets[count-1].Key()), 0, 0)
++							advance(1)
++							c.Events.Unsubscribe(event.OnEnemyDamage, "columbina-gravity-order-observer")
++							if hits != 1 {
++								t.Fatalf("direct attack did not hit exactly once: %d", hits)
++							}
++						}
++						apply(first)
++						// The automatic C1 hit may refresh the timer; wait for it
++						// and all real gravity tasks to expire before switching type.
++						for i := 0; i < 270 && ch.gravityTask; i++ {
++							advance(1)
++						}
++						if ch.gravityTask {
++							t.Fatal("gravity did not become idle")
++						}
++						apply((first + 1) % len(tags))
++					})
++				}
++			}
++		}
++	}
++}

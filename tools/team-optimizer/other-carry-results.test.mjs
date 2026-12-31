@@ -7,7 +7,7 @@ import {availableRotations} from '../../libs/gi/team-optimizer-core/sim-adapter.
 
 const context={seed:254123,rounds:2,targetLevel:100,targetResistance:.1}
 const carry='KamisatoAyaka', members=[carry,'Bennett','Furina','Jean']
-const profile=(id,n=0,extra={})=>({id,label:id,kind:'generated',members,active:'ayaka',body:'ayaka attack; wait('+n+');',...extra})
+const profile=(id,n=0,extra={})=>({id,label:id,kind:'generated',members,active:'ayaka',body:'ayaka attack; wait('+n+');',description:'Context for '+id,sourceAuthor:'Fixture author',...extra})
 const mains=['hp','atk','atk_','cryo_dmg_','critRate_']
 const characters=members.map(key=>({key,level:90,ascension:6,constellation:0,talent:{auto:9,skill:9,burst:9},weaponType:'sword'}))
 const artifacts=members.flatMap((location,i)=>EQUIPPED_SLOTS.map((slotKey,j)=>({
@@ -31,7 +31,7 @@ const peak=r=>r?.simulation?.supported?r.simulation.cumulativePeak.dps:-1
 const primary=row(original,profile('main',1),96,150,170)
 const secondary=row(challenger,profile('other',2),96,140,180)
 
-async function mockServer({mixed=false,flippedPrimary=false,limit=undefined}={}){
+async function mockServer({mixed=false,flippedPrimary=false,limit=undefined,rvPrior=false}={}){
  const base=profile('base',1)
  const profiles=[base,...Array.from({length:24},(_,i)=>profile('new'+(i+1),i+2))]
  const gear={
@@ -50,8 +50,9 @@ async function mockServer({mixed=false,flippedPrimary=false,limit=undefined}={})
    calls.push({args,next,id})
 
    if(id==='new24'&&args.iterations===96&&!flippedPrimary)return {supported:false,reason:'strict proof failed'}
-   const dps=id==='new24'?160:id==='new17'?155:id==='new23'?145:next?125:100
-   const pk=id==='new24'?240:id==='new23'?235:id==='new17'?180:next?150:120
+   const k=args.rollProbe?.key
+   const dps=(id==='new24'?160:id==='new17'?155:id==='new23'?145:next?125:100)*(k==='critRate_'?1.10:k==='critDMG_'?1.02:1)
+   const pk=(id==='new24'?240:id==='new23'?235:id==='new17'?180:next?150:120)*(k==='critRate_'?1.02:k==='critDMG_'?1.10:1)
    const r=simulation(args.fixedProfile,args.iterations,dps,pk)
    r.method='gcsim'
    if(!mixed||id!=='base')r.memberDps={[carry]:dps*.15,Bennett:dps*.05,Furina:dps*.75,Jean:dps*.05}
@@ -61,7 +62,7 @@ async function mockServer({mixed=false,flippedPrimary=false,limit=undefined}={})
   }
  }
  const teams={findTeams:()=>({teams:[{members,roles:{},priority:0}],warnings:[]})}
- const output=await runSearch({inventory,carry,locked:members.slice(1),mode:'gear',rvPrior:false,objective:'average',...(limit===undefined?{}:{limit})},{
+ const output=await runSearch({inventory,carry,locked:members.slice(1),mode:'gear',rvPrior,objective:'average',...(limit===undefined?{}:{limit})},{
    modules:{gear,teams,sim,rotations:{}},executable:'fixture',screenPerRoster:8,concurrency:1
  })
  return {output,calls}
@@ -112,4 +113,23 @@ test('a strict 96-run confirmation from the secondary lane can promote the chose
   assert.equal(output.meta.primaryVerified,1)
   assert.equal(output.meta.rostersWithoutDps,0)
  }
+})
+
+test('published RV weights retain both already-measured objectives without repeating roll probes',async()=>{
+ const {output,calls}=await mockServer({mixed:true,rvPrior:true})
+ assert.equal(output.meta.rvCalibration.status,'ready')
+ const c=output.meta.rvCalibrations
+ assert.equal(c?.average?.status,'ready');assert.equal(c?.peak?.status,'ready')
+ assert.equal(c.average.objective,'average');assert.equal(c.peak.objective,'peak')
+ assert.equal(c.average.weights.critRate_,100);assert.equal(c.peak.weights.critDMG_,100)
+ assert.ok(c.average.weights.critDMG_<100);assert.ok(c.peak.weights.critRate_<100)
+ assert.equal(calls.filter(x=>x.args.rollProbe).length,10,'same reference must reuse all probes across both metrics')
+ assert.deepEqual(output.meta.rvCalibration,c.average)
+})
+
+test('strict measured alternative retains the actual rotation source context from the server',async()=>{
+ const {output}=await mockServer()
+ const alternatives=output.otherCarryResults.flatMap(r=>r.alternatives??[])
+ assert.ok(alternatives.length)
+ for(const a of alternatives){assert.equal(a.description,'Context for '+a.id);assert.equal(a.sourceAuthor,'Fixture author')}
 })

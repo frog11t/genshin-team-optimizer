@@ -26,10 +26,10 @@ function harness(){
  const ctx=vm.createContext({crypto:webcrypto,TextEncoder,structuredClone,sessionStorage:{getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v)},
   list:x=>Array.isArray(x)?x:[],memberKeys:r=>r.members.map(k=>typeof k==='string'?k:k.key),validPeak:x=>Number.isFinite(x?.cumulativePeak?.dps)&&Number.isFinite(x?.cumulativePeak?.atSeconds),
   $:k=>nodes[k],el:(_,text)=>new Node(text??''),person:k=>new Node(k),nameOf:x=>x,fmt:x=>String(x)})
- vm.runInContext(between('function completeTeamResultProof(','function finishTeamRunStatus(')+'\n'+between('function resultMetric(','function render(out)')+'\n'+between('function createTeamTabResultCache(','// Team optimizer capability / no-op setting guards')+'\nthis.create=createTeamTabResultCache;this.render=renderConditionalResults;',ctx)
+ vm.runInContext(between('function indexUiPhysicalItems(','function validateTeamInventory(')+'\n'+between('function completeTeamResultProof(','function finishTeamRunStatus(')+'\n'+between('function resultMetric(','function render(out)')+'\n'+between('function createTeamTabResultCache(','// Team optimizer capability / no-op setting guards')+'\nthis.create=createTeamTabResultCache;this.render=renderConditionalResults;',ctx)
  return {create:()=>ctx.create(),render:out=>ctx.render(out),nodes}
 }
-const build='qa|native-round-proof-v1',settings={carry:'Lyney',objective:'average',inventory:true},inv={characters:members.map(key=>({key})),weapons:[],artifacts:[]}
+const build='qa|native-round-proof-v1',settings={carry:'Lyney',objective:'average',inventory:true},inv={characters:members.map(key=>({key})),weapons:members.map((k,i)=>({id:'w'+i,key:'MagicGuide'})),artifacts:[]}
 test('compacted diagnostic history preserves explicit known counts and omitted rows without inventing DPS or double-counting',async()=>{
  const h=harness(),cache=h.create();await cache.bindInventory(inv,'qa-profile')
  const out={results:[],otherCarryResults:[],conditionalResults:[row(true),row(false)],meta:{nativeRoundProof:true,objective:'average',conditionalProfiles:5,conditionalComputed:1,conditionalUncomputed:3,conditionalTruncated:true}}

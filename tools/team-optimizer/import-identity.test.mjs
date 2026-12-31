@@ -41,10 +41,12 @@ test('impossible below-phase character levels never enter native config; exact b
   assert.match(build(r).reason,/Уровень/)
  }
  for(const [level,ascension,cap] of [[1,0,20],[20,0,20],[20,1,40],[80,5,80],[80,6,90],[90,6,90],[95,6,95],[100,6,100]]){
-  const r=fixture();Object.assign(r.inventory.characters[0],{level,ascension})
+  // Test the level/ascension boundary using base talents obtainable in that phase.
+  const talent=[1,1,2,4,6,8,9][ascension]
+  const r=fixture();Object.assign(r.inventory.characters[0],{level,ascension,talent:{auto:talent,skill:talent,burst:talent}})
   assert.doesNotThrow(()=>validateInput(r))
   const b=build(r);assert.equal(b.supported,true,b.reason)
-  assert.ok(b.config.includes('bennett char lvl='+level+'/'+cap+' cons=0 talent=9,9,9;'))
+  assert.ok(b.config.includes('bennett char lvl='+level+'/'+cap+' cons=0 talent='+[talent,talent,talent].join(',')+';'))
  }
 })
 test('full and partial replay loadouts both require artifact IDs in canonical slot order',()=>{

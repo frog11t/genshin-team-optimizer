@@ -17,6 +17,39 @@ const display = (value, key, game) => pct(key)
   ? (Math.round(game ? ff(value * 10) : value * 10) / 10).toFixed(1)
   : Math.round(value).toFixed(0)
 
+// Conservative upper bound, not roll reconstruction. In GOOD, a percent is
+// rounded to tenths and a flat stat to an integer; raw exports are accepted
+// too. For older low-rarity items, use a deliberately generous 5★ upper
+// bound rather than rejecting a valid item on an unavailable exact table.
+export function artifactSubstatCap(rarity,level,key){
+  if(!Number.isInteger(rarity)||rarity<1||rarity>5||!Number.isInteger(level)||level<0)return Infinity
+  const one=tiers[rarity]??tiers[5],top=one[key]?.at(-1)
+  if(!Number.isFinite(top))return Infinity
+  const count=Math.min(1+Math.floor(level/4),maxLine[rarity]??6)
+  return top*count/100+(pct(key)?0.05:0.5)+1e-6
+}
+
+// Reject only impossible totals, not noncanonical OCR decimals. Even if
+// every roll on each line were its highest tier, a piece cannot spend more
+// rolls than the maximum starting lines plus its four-level upgrades.
+// Existing incomplete or zero-valued placeholders and previewed lines are
+// intentionally not turned into a minimum-roll requirement.
+export function artifactRollBudgetExceeded(rarity,level,substats){
+  const statTiers=tiers[rarity]
+  if(!statTiers||!Number.isInteger(level)||!Array.isArray(substats))return false
+  const budget=rarity-1+Math.floor(level/4)
+  let spent=0
+  for(const sub of substats){
+    if(!sub?.key||!Number.isFinite(sub.value)||sub.value<=0)continue
+    const top=statTiers[sub.key]?.at(-1)
+    if(!Number.isFinite(top))continue
+    const rounding=pct(sub.key)?0.05:0.5
+    spent+=Math.max(1,Math.ceil((sub.value-rounding-1e-6)*100/top))
+    if(spent>budget)return true
+  }
+  return false
+}
+
 function rows(quality,key) {
   const id = quality+':'+key
   if (cache.has(id)) return cache.get(id)
@@ -38,6 +71,48 @@ function rows(quality,key) {
   cache.set(id,map)
   return map
 }
+
+// Read-only access to the existing game-display reconstruction for reshaping.
+// Integer hundredths are shared with RV; no independent tier table.
+export function artifactRollTiers(rarity,key) {
+  return has(tiers,rarity)&&has(tiers[rarity],key)?[...tiers[rarity][key]]:[]
+}
+const rawRollCandidateCache=new Map()
+function rawRollCandidates(rarity,key,value) {
+  const scaled=Math.round(value*100)
+  // Raw GOOD exporters can preserve exact hundredths. Never widen an
+  // inexact value into a nearby raw total; standard display still applies.
+  if(!Number.isSafeInteger(scaled)||Math.abs(value-scaled/100)>1e-9)return []
+  const id=rarity+':'+key
+  if(!rawRollCandidateCache.has(id)) {
+    const index=new Map()
+    for(const bucket of rows(rarity,key).values())for(const x of bucket.values()) {
+      if(!index.has(x.sum))index.set(x.sum,new Map())
+      index.get(x.sum).set([x.length,x.sum,x.first].join(':'),x)
+    }
+    rawRollCandidateCache.set(id,index)
+  }
+  return [...rawRollCandidateCache.get(id).get(scaled)?.values()??[]]
+}
+export function artifactSubstatRollCandidates(rarity,key,value,initialValue) {
+  const statTiers=has(tiers,rarity)&&has(tiers[rarity],key)?tiers[rarity][key]:null
+  if(!statTiers||!Number.isFinite(value)||value<=0)return []
+  const row=rows(rarity,key)
+  function candidates(v) {
+    const label=display(v,key,false)
+    const byDisplay=row.get(label)??row.get(corrections[rarity]?.[key]?.[label])
+    return [...new Map([...byDisplay?.values()??[],...rawRollCandidates(rarity,key,v)]
+      .map(x=>[[x.length,x.sum,x.first].join(':'),x])).values()]
+  }
+  let allowed=candidates(value)
+  if(initialValue!=null) {
+    if(!Number.isFinite(initialValue)||initialValue<=0)return []
+    const first=new Set(candidates(initialValue).filter(x=>x.length===1).map(x=>x.first))
+    allowed=allowed.filter(x=>first.has(x.first))
+  }
+  return allowed.map(x=>({length:x.length,sum:x.sum,initial:statTiers[x.first]}))
+}
+
 
 const range=(min,max) => ({min,max,exact:Math.abs(min-max)<1e-9})
 const bad=(reason) => ({status:'unavailable',reason,total:null,useful:null,substats:[]})

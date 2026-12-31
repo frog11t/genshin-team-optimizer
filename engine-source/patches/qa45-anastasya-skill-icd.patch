@@ -1,0 +1,125 @@
+--- a/internal/characters/anastasya/skill.go
++++ b/internal/characters/anastasya/skill.go
+@@ -75,7 +75,7 @@
+ 		ActorIndex: c.Index(),
+ 		Abil:       "Polestar's Divine Judgment (Tap)",
+ 		AttackTag:  attacks.AttackTagElementalArt,
+-		ICDTag:     attacks.ICDTagElementalArt,
++		ICDTag:     attacks.ICDTagNone,
+ 		ICDGroup:   attacks.ICDGroupDefault,
+ 		StrikeType: attacks.StrikeTypeDefault,
+ 		Element:    attributes.Cryo,
+--- /dev/null
++++ b/internal/tests/characters/anastasya_skill_independent_application_test.go
+@@ -0,0 +1,111 @@
++package characters
++
++import (
++	"fmt"
++	_ "github.com/genshinsim/gcsim/internal/characters/anastasya"
++	_ "github.com/genshinsim/gcsim/internal/weapons/bow/sacrificial"
++	"github.com/genshinsim/gcsim/pkg/core/action"
++	"github.com/genshinsim/gcsim/pkg/core/event"
++	"github.com/genshinsim/gcsim/pkg/core/info"
++	"github.com/genshinsim/gcsim/pkg/core/keys"
++	"github.com/genshinsim/gcsim/pkg/testhelper"
++	"strings"
++	"testing"
++)
++
++func TestAnastasyaSacResetSkillIndependentApplication(t *testing.T) {
++	for _, cons := range []int{0, 2, 6} {
++		for _, n := range []int{1, 2} {
++			for _, hold := range []bool{false, true} {
++				t.Run(fmt.Sprintf("C%d/%d-target/second-hold-%t", cons, n, hold), func(t *testing.T) {
++					procs := 0
++					for seed := int64(1); seed <= 12; seed++ {
++						c, targets := makeCore(n)
++						p := testhelper.DefaultProfile(keys.Anastasya, keys.SacrificialBow)
++						p.Base.Cons = cons
++						p.Base.Ascension = 6
++						p.Weapon.Level = 1
++						p.Weapon.MaxLevel = 20
++						p.Weapon.Refine = 5
++						idx, err := c.AddChar(p)
++						if err != nil {
++							t.Fatal(err)
++						}
++						c.Player.SetActive(idx)
++						c.Combat.DefaultTarget = targets[0].Key()
++						if err = c.Init(); err != nil {
++							t.Fatal(err)
++						}
++						c.Rand.Seed(seed)
++						advanceCoreFrame(c)
++						hits := map[info.TargetKey][]int{}
++						melts := map[info.TargetKey][]int{}
++						count := func(dst map[info.TargetKey][]int) func(...any) {
++							return func(args ...any) {
++								a := args[1].(*info.AttackEvent)
++								if a.Info.ActorIndex != idx || !strings.HasPrefix(a.Info.Abil, "Polestar's Divine Judgment") {
++									return
++								}
++								key := args[0].(info.Target).Key()
++								dst[key] = append(dst[key], c.F)
++							}
++						}
++						c.Events.Subscribe(event.OnEnemyHit, count(hits), "anastasya-sac-hit")
++						c.Events.Subscribe(event.OnMelt, count(melts), "anastasya-sac-melt")
++						step := func(n int) {
++							for range n {
++								for _, tr := range targets {
++									tr.SetAuraDurability(info.ReactionModKeyPyro, 100, 0)
++								}
++								advanceCoreFrame(c)
++							}
++						}
++						if err = c.Player.Exec(action.ActionSkill, keys.Anastasya, nil); err != nil {
++							t.Fatal(err)
++						}
++						step(56)
++						for _, tr := range targets {
++							key := tr.Key()
++							if len(hits[key]) != 1 || len(melts[key]) != 1 {
++								t.Errorf("seed%d initial E hits/melts %v/%v", seed, hits[key], melts[key])
++							}
++						}
++						d := c.Player.ByIndex(idx)
++						if !d.StatusIsActive("sacrificial-cd") || d.Cooldown(action.ActionSkill) > 0 {
++							continue
++						}
++						procs++
++						params := map[string]int{}
++						if hold {
++							params["hold"] = 1
++						}
++						if err = c.Player.ReadyCheck(action.ActionSkill, keys.Anastasya, params); err != nil {
++							t.Fatalf("seed%d real reset not ready: %v", seed, err)
++						}
++						if err = c.Player.Exec(action.ActionSkill, keys.Anastasya, params); err != nil {
++							t.Fatal(err)
++						}
++						step(72)
++						for _, tr := range targets {
++							key := tr.Key()
++							if len(hits[key]) != 2 {
++								t.Errorf("seed%d expected two actual hits: %v", seed, hits[key])
++								continue
++							}
++							if hits[key][1]-hits[key][0] >= 150 {
++								t.Fatalf("seed%d invalid rapid-hit gap %v", seed, hits[key])
++							}
++							if len(melts[key]) != 2 {
++								t.Errorf("seed%d second E must apply Cryo and Melt independently; hits=%v melts=%v", seed, hits[key], melts[key])
++							}
++						}
++					}
++					t.Logf("actual Sacrificial resets %d/12", procs)
++					if procs < 4 {
++						t.Fatalf("insufficient actual Sac resets: %d", procs)
++					}
++				})
++			}
++		}
++	}
++}

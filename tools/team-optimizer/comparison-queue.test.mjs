@@ -268,3 +268,14 @@ test('transport cancellation finishes DELETE before releasing A and never launch
   assert.equal(q.status,'cancelled')
   assert.deepEqual(calls,['POST','DELETE'])
 })
+
+test('single outstanding job requires explicit resume mode and retains all transport guards',async()=>{
+ const lone=[planFor('B')],opts={run:async plan=>({carry:plan.request.carry})}
+ assert.throws(()=>createComparisonQueue(lone,opts),/two/)
+ const queue=createComparisonQueue(lone,{...opts,allowSingle:true})
+ const result=await queue.start()
+ assert.equal(result.status,'completed')
+ assert.deepEqual(result.results.map(x=>[x.plan.profileId,x.result.carry]),[['B','Skirk']])
+ assert.throws(()=>createComparisonQueue([],{...opts,allowSingle:true}),/two/)
+ assert.throws(()=>createComparisonQueue([planFor('A'),planFor('A')],{...opts,allowSingle:true}),/different/)
+})

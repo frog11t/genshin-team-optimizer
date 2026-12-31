@@ -451,3 +451,19 @@ input[type=number]{width:100%;padding:9px;border:1px solid #50636e;border-radius
 .conditional-body .rotation-code{margin-block:6px;max-height:180px;overflow:auto}
 @media(max-width:600px){.conditional-head{gap:5px}.conditional-requirement{flex-wrap:wrap;gap:4px}.conditional-dps{font-size:.77rem}}
 .carry-status[data-kind=conditional]{color:#f3ce91;background:#483b25}
+
+/* Artifact reshaping of one existing native result: no inventory write. */
+.reroll-section{border:1px solid var(--line,#36515b);border-radius:9px;margin-top:20px;padding:13px;background:#152630}
+.reroll-section[hidden],.reroll-progress[hidden],.reroll-pair[hidden]{display:none}
+.reroll-section>summary{font-size:1.02rem;color:var(--green,#adf3d2)}
+.reroll-team-line,.reroll-baseline{font-weight:700;color:#eaf2f4;margin:.75rem 0 .25rem;overflow-wrap:anywhere}
+.reroll-select-button{margin:.2rem 0 .8rem}
+.reroll-controls,.reroll-pair{margin:12px 0}
+.reroll-controls input[type=number]{width:100%;font:inherit;padding:9px;border:1px solid #50636e;background:#121c23;color:#eef5f6;border-radius:6px}
+.reroll-controls input[type=number]:focus-visible{outline:2px solid #68dbb2;outline-offset:2px}
+.reroll-progress{display:block;width:100%;height:8px;accent-color:var(--green,#adf3d2);margin:8px 0}
+.reroll-results{margin-top:10px}.reroll-card{padding:13px 10px;margin-top:9px;border:1px solid #36515b;border-radius:7px;background:#192932;overflow-wrap:anywhere}
+.reroll-card-header{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.reroll-card-header strong{flex:1;min-width:130px}.reroll-card-header img{width:26px;height:26px;object-fit:contain}
+.reroll-rolls,.reroll-pair-line,.reroll-example{margin:7px 0;font-size:.9rem}.reroll-pair-line{color:var(--green,#adf3d2);font-weight:650}.reroll-example{border-left:2px solid #5d9886;padding-left:8px;color:#dce7ed}
+.reroll-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin:10px 0}.reroll-metrics>div{border-radius:6px;padding:8px;background:#11212b}.reroll-metrics dt{font-size:.8rem;color:#afbec8}.reroll-metrics dd{margin:4px 0 0;font-size:1rem;font-weight:700;color:var(--green,#adf3d2)}
+@media(max-width:520px){.reroll-controls,.reroll-pair,.reroll-metrics{grid-template-columns:1fr}.reroll-select-button{width:100%}.reroll-card-header strong{min-width:80px}}

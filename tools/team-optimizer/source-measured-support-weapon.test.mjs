@@ -25,3 +25,12 @@ test('no unsupported source, no incomplete proof, no explicit weapon overwrite, 
  const changed={...row,assignments:{...assignments,KaedeharaKazuha:{...assignments.KaedeharaKazuha,weaponId:'wolf',weapon:weapons[4]}}}
  assert.deepEqual(proposeSourceMeasuredSupportWeapons({...common,confirmed:[changed]}).map(x=>x.assignments.Furina.weaponId),['fest'])
 })
+
+test('strict A/B gear candidate respects a lock even without an owner and a protected Traveler alias',()=>{
+ const mine=weapons.map(w=>({...w}));Object.assign(mine[4],{location:'',lock:true});Object.assign(mine[5],{location:'TravelerF',lock:false})
+ const choose=options=>proposeSourceMeasuredSupportWeapons({...common,inventory:{weapons:mine},perTeam:[{team:{members},options}]}).map(x=>x.assignments.Furina.weaponId)
+ assert.deepEqual(choose({respectLocks:true,protectedCharacters:['TravelerCryo']}),[])
+ assert.deepEqual(choose({}),['wolf','fest'])
+ Object.assign(mine[4],{location:'Furina',lock:true})
+ assert.deepEqual(choose({respectLocks:true,allowBorrow:false}),['wolf'])
+})

@@ -25,9 +25,10 @@ function harness(){
   validPeak:s=>Number.isFinite(s?.cumulativePeak?.dps)&&Number.isFinite(s.cumulativePeak.atSeconds),
   caps:{supportedCarries:['Lyney'],engineCarries:['Lyney'],customRotation:true,conditionalCarryOptions:{Lyney:[{members,requiresConstellations:{Chevreuse:4}}]},simulationAvailable:true},
   inventory:{characters:members.map(key=>({key,constellation:key==='Chevreuse'?3:0}))},manualActive:()=>false,
-  status:(text,bad)=>statuses.push({text,bad}),saveVisibleGoView:()=>{},dpsLabels:s=>el('span','Verified '+s.dps),otherDamageLeaderLabel:()=>null,renderSimplerRotation:()=>null,resultBody:()=>el('div','Normal body'),activeResultRole:null,activeResultMetric:null,lastResults:null
+  gearCard:(k)=>el('div','Conditional gear '+k),
+  status:(text,bad)=>statuses.push({text,bad}),saveVisibleGoView:()=>{},dpsLabels:s=>el('span','Verified '+s.dps),otherDamageLeaderLabel:()=>null,renderSimplerRotation:()=>null,resultBody:()=>el('div','Normal body'),activeResultRole:null,activeResultMetric:null,lastResults:null,resultReplays:new Set()
  });
- vm.runInContext(between('const supportsManual=','const manualActive=')+'\n'+between('function completeTeamResultProof(','function finishTeamRunStatus(')+'\n'+between('function resultMetric(','// Team optimizer recent calculations v1.')+'\nthis.api={render,validTeamSearchResponse,conditionalRows,historyConditionalRows,rankedResultGroups,carryMode,accountConditional,sourceSearchState};',ctx)
+ vm.runInContext(between('function indexUiPhysicalItems(','function validateTeamInventory(')+'\n'+between('function abortResultReplays(','function prettySeconds(')+'\n'+between('const travelerLabels=','// GOOD stores a single physical Traveler')+'\n'+between('const supportsManual=','const manualActive=')+'\n'+between('function completeTeamResultProof(','function finishTeamRunStatus(')+'\n'+between('function appendRotationContext(','function appendRotationCode(')+'\n'+between('function resultMetric(','// Team optimizer recent calculations v1.')+'\nthis.api={render,validTeamSearchResponse,conditionalRows,historyConditionalRows,rankedResultGroups,carryMode,accountConditional,sourceSearchState};',ctx)
  return {ctx,api:ctx.api,ids,statuses,storage};
 }
 test('support gate allows only diagnostic chooser, not own constellation, and preserves automatic status',()=>{
@@ -42,6 +43,7 @@ test('conditional-only diagnostic and failure remain visible, separate from norm
  assert.equal(ids['conditional-section'].hidden,false);assert.equal(ids['conditional-results'].children.length,2);
  const text=ids['conditional-results'].textContent;
  assert.match(text,/C3 → C4/);assert.match(text,/Требуется C4 для ротации/);assert.match(text,/123456 DPS/);assert.match(text,/Без DPS/);assert.match(text,/Required Burst missing/);
+ assert.equal((text.match(/Conditional gear /g)||[]).length,4);
  assert.doesNotMatch(ids.results.textContent,/123456/);assert.equal(ids.save.hidden,false);assert.equal(statuses.at(-1).bad,undefined);assert.match(statuses.at(-1).text,/условные ротации/);
  assert.equal(api.rankedResultGroups(response).length,0);assert.equal(api.rankedResultGroups(response,'other').length,0);
 });
@@ -71,7 +73,7 @@ test('EN strings and dynamic required constellation translation available',()=>{
 });
 
 test('large conditional-only history compacts and restores without losing envelope or nested proof',async()=>{
- const {ctx,api,storage}=harness();const build='test|native-round-proof-v1';const inv={characters:members.map(key=>({key})),artifacts:[],weapons:[]};
+ const {ctx,api,storage}=harness();const build='test|native-round-proof-v1';const inv={characters:members.map(key=>({key})),artifacts:[],weapons:members.map((k,i)=>({id:'weapon-'+i,key:'MagicGuide'}))};
  const cacheCode=between('function createTeamTabResultCache(', '// Team optimizer capability / no-op setting guards');
  vm.runInContext(cacheCode+'\nthis.create=createTeamTabResultCache;',ctx);
  const cache=ctx.create();await cache.bindInventory(inv,'standalone-inventory:test');

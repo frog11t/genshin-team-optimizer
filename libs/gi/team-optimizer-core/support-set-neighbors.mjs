@@ -1,3 +1,4 @@
+import {mayAssignPhysicalItem} from './physical-item-owner.mjs'
 
 /** Mechanically eligible support-set alternatives; the engine alone ranks DPS. */
 import {artifactDataIssue,weaponDataIssue} from './gear-inventory-validation.mjs'
@@ -45,7 +46,7 @@ export function proposeMonaGift(inventory,anchor,searchGear,{options={},limit=4}
  if(roster.some(c=>!weaponInstances.has(worn[c])))return []
  const blocked=new Set(roster.filter(c=>c!=='Mona').map(c=>worn[c]))
  const select=key=>[...weaponInstances].filter(([id,w])=>!blocked.has(id)&&w.key===key&&!weaponDataIssue(w)&&
-    !!w.level&&!(options.respectLocks&&w.lock&&w.location!=='Mona'))
+    mayAssignPhysicalItem(w,'Mona',options))
    .sort(([a,x],[b,y])=>(y.level??0)-(x.level??0)||(y.refinement??0)-(x.refinement??0)||a.localeCompare(b))[0]?.[0]
  const erChoice=select('FavoniusCodex')??select('PrototypeAmber')
  const ttChoice=select('ThrillingTalesOfDragonSlayers')
@@ -95,8 +96,7 @@ export function proposeSameSetSupportErSands(inventory,members,supports,searchGe
  const fixedWeapons=Object.fromEntries(members.map(k=>[k,String(anchor[k].weaponId)]))
  const occupied=new Set(members.flatMap(k=>Object.values(fixedArtifacts[k])))
  if([...occupied].some(id=>!art.has(id))||Object.values(fixedWeapons).some(id=>!weapons.has(id)))return null
- const eligible=(a,k)=>!a.location||a.location===k||!(options.allowBorrow===false||
-   options.respectLocks&&a.lock||options.protectedCharacters?.includes(a.location))
+ const eligible=(a,k)=>mayAssignPhysicalItem(a,k,options)
  const requested=[]
  for(const k of supports){
   const previous=art.get(fixedArtifacts[k].sands)

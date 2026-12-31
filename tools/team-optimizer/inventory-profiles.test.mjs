@@ -199,14 +199,15 @@ test('IndexedDB adapter supports >5 MiB, enforces cap and rollback', {skip:!idbM
 })
 test('actual history scope retains A and B separately with identical GOOD and restores each',async()=>{
  const block=code.slice(code.indexOf('function createTeamTabResultCache'),code.indexOf('// Team optimizer capability / no-op setting guards'))
+ const physical=code.slice(code.indexOf('function historyPhysicalRowsValid('),code.indexOf('// Personal DPS is the native full-run mean'))
  const saved=new Map()
  const context=vm.createContext({
   crypto:webcrypto,TextEncoder,Uint8Array,sessionStorage:{getItem:key=>saved.get(key)??null,setItem:(k,v)=>saved.set(k,v)},
-  validTeamSearchResponse:r=>Array.isArray(r?.results),completeTeamResultProof:()=>true,
+  validTeamSearchResponse:r=>Array.isArray(r?.results),completeTeamResultProof:()=>true,conditionalRows:o=>o.conditionalResults??[],
   rankedResultGroups:o=>o.results.map((row,i)=>({order:i,leaders:{average:row,peak:row}})),
   rankResultGroups:g=>g,resultMetric:r=>r?.simulation?.dps??0,variantKey:r=>JSON.stringify(r),list:v=>v??[]
  })
- vm.runInContext(block+'\nthis.cache=createTeamTabResultCache()',context)
+ vm.runInContext(physical+'\n'+block+'\nthis.cache=createTeamTabResultCache()',context)
  const cache=context.cache, snapshot=good('Nefer',80)
  const request={inventory:true,carry:'Nefer',mode:'search',objective:'average',locked:[],excluded:[]}
  const makeResult=dps=>({results:[{members:['Nefer','Bennett','Sucrose','Xingqiu'],simulation:{dps}}],meta:{nativeRoundProof:false}})

@@ -32,8 +32,12 @@ test('locked Mizuki and Odette+Vodyanitsa find each verified fourth character, r
   const characters=ENGINE_CARRIES.map(key=>({key,constellation}))
   const {teams}=findTeams({carry,characters,locked})
   const got=teams.map(t=>t.members.find(x=>x!==carry&&!locked.includes(x))).sort()
-  const expected=['TravelerCryo','Qiqi','Escoffier','Layla','Rosaria','Citlali',...(constellation===6?['Diona']:[])].sort()
+  const expected=['Anastasya','TravelerCryo','Qiqi','Escoffier','Layla','Rosaria','Citlali',...(constellation===6?['Diona']:[])].sort()
   assert.deepEqual(got,expected)
+  const listed=teams.filter(t=>t.members.includes('Anastasya'));assert.equal(listed.length,1)
+  assert.ok(builtinRotations({characters},listed[0].members).some(p=>p.id==='source-mizuki-vodyanitsa-anastasya-odette-7-3'))
+  const withoutQueen=findTeams({carry,characters,locked,excluded:['Anastasya']}).teams
+  assert.deepEqual(withoutQueen.map(t=>t.members.find(x=>x!==carry&&!locked.includes(x))).sort(),expected.filter(k=>k!=='Anastasya'))
   assert.equal(teams.length,new Set(teams.map(t=>rosterKey(t.members))).size)
  }
 })

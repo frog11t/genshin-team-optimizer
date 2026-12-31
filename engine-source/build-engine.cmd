@@ -1,51 +1,8 @@
 @echo off
 setlocal
-rem Manual opt-in local build. Installs no dependencies and does not run the output.
-where git >nul 2>nul || (echo Git for Windows is required. & exit /b 1)
-where go >nul 2>nul || (echo Install Go 1.27.0 before building. & exit /b 1)
-set "GOTOOLCHAIN=local"
-set "GOFLAGS="
-set "GOEXPERIMENT="
-set "GOFIPS140="
-set "GOWORK=off"
-go version | findstr /L /C:" go1.27.0 " >nul || (echo Go 1.27.0 is required. & exit /b 1)
-set "HERE=%~dp0"
 set "OUT=%~dp0..\runtime\gcsim-paired.exe"
 if not "%~1"=="" set "OUT=%~f1"
-if exist "%OUT%" (echo Output exists. No existing executable will be overwritten. & exit /b 1)
-set "REV=00844bb85850969ed23eaeefb8043b8692602368"
-set "BASE=https://github.com/KQM-git/kqmsim.git"
-if defined ENGINE_GIT_SOURCE set "BASE=%ENGINE_GIT_SOURCE%"
-set "WORK=%TEMP%\genshin-engine-build-%RANDOM%-%RANDOM%-%RANDOM%"
-if exist "%WORK%" (echo Temporary directory collision. Try again. & exit /b 1)
-mkdir "%WORK%" || exit /b 1
-git -C "%WORK%" init -q || goto :fail
-git -C "%WORK%" -c core.autocrlf=false fetch -q --depth=1 "%BASE%" "%REV%" || goto :fail
-git -C "%WORK%" -c core.autocrlf=false checkout -q --detach FETCH_HEAD || goto :fail
-for /f "delims=" %%H in ('git -C "%WORK%" rev-parse HEAD') do set "ACTUAL=%%H"
-if /I not "%ACTUAL%"=="%REV%" goto :fail
-git -C "%WORK%" apply --whitespace=nowarn "%HERE%patches\01-paired-seed.patch" || goto :fail
-git -C "%WORK%" apply --whitespace=nowarn "%HERE%patches\02-round-proof.patch" || goto :fail
-git -C "%WORK%" apply --whitespace=nowarn "%HERE%patches\03-buff-audit.patch" || goto :fail
-git -C "%WORK%" apply --whitespace=nowarn "%HERE%patches\04-rotation-qa.patch" || goto :fail
-git -C "%WORK%" apply --whitespace=nowarn "%HERE%patches\05-inventory-conditional-qa.patch" || goto :fail
-git -C "%WORK%" apply --whitespace=nowarn "%HERE%patches\06-mualani-a4-independent-expiry.patch" || goto :fail
-git -C "%WORK%" apply --whitespace=nowarn "%HERE%patches\07-scarlet-stack-snapshot.patch" || goto :fail
-git -C "%WORK%" apply --whitespace=nowarn "%HERE%patches\08-optimizer-paired-sample.patch" || goto :fail
-set "GOOS=windows"
-set "GOARCH=amd64"
-set "GOAMD64=v1"
-set "CGO_ENABLED=0"
-pushd "%WORK%" || goto :fail
-go build -p 3 -buildvcs=false -trimpath -mod=readonly -ldflags "-X github.com/genshinsim/gcsim/pkg/simulator.sha1ver=%REV%-paired-seed1-roundproof1-buffaudit6" -o cli-output.exe ./cmd/gcsim
-set "STATUS=%ERRORLEVEL%"
-popd
-if not "%STATUS%"=="0" goto :fail
-powershell -NoProfile -Command "$ErrorActionPreference='Stop'; $f=Join-Path $env:WORK 'cli-output.exe'; if((Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash -ne '9d15c3d31a4f3a584888c13924b74c04195ee4eb6246fb900fe1b3a1942b9c95'){throw 'Unexpected native engine digest'}; [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($env:OUT))) | Out-Null; [IO.File]::Copy($f,$env:OUT,$false)" || goto :fail
-rmdir /s /q "%WORK%"
-echo Built locally: "%OUT%"
+if not defined ENGINE_SOURCE_ZIP set "ENGINE_SOURCE_ZIP=%~dp0..\engine-corresponding-source.zip"
+powershell -NoProfile -Command "$ErrorActionPreference='Stop'; if(Test-Path -LiteralPath $env:OUT){throw 'Output exists; refusing to overwrite'}; if(!(Test-Path -LiteralPath $env:ENGINE_SOURCE_ZIP -PathType Leaf)){throw 'Download engine-corresponding-source.zip from the v0.1.9-beta Releases'}; if((Get-FileHash -LiteralPath $env:ENGINE_SOURCE_ZIP -Algorithm SHA256).Hash -ne 'e2511df45f5eb3d99b31380cd224893c71b93f5c6074032684f49146db04f115'){throw 'Unexpected source archive digest'}; $env:GOTOOLCHAIN='local';$env:GOWORK='off';$env:GOOS='windows';$env:GOARCH='amd64';$env:GOAMD64='v1';$env:CGO_ENABLED='0';$env:GOSUMDB='off'; Remove-Item Env:GOFLAGS,Env:GOEXPERIMENT,Env:GOFIPS140 -ErrorAction SilentlyContinue; if((go version) -notmatch ' go1\.27\.0 '){throw 'Go 1.27.0 is required'}; $work=Join-Path ([IO.Path]::GetTempPath()) ('gto-engine-build-'+[guid]::NewGuid()); [IO.Directory]::CreateDirectory($work)|Out-Null; Expand-Archive -LiteralPath $env:ENGINE_SOURCE_ZIP -DestinationPath $work; $env:GOPROXY=([uri](Join-Path $work 'module-proxy')).AbsoluteUri; $bin=Join-Path $work 'cli-output.exe'; Push-Location $work; try { go build -p 3 -buildvcs=false -trimpath -mod=readonly -ldflags '-X github.com/genshinsim/gcsim/pkg/simulator.sha1ver=00844bb85850969ed23eaeefb8043b8692602368-paired-seed1-roundproof1-buffaudit49-qa20261231' -o $bin ./cmd/gcsim; if($LASTEXITCODE -ne 0){throw 'Build failed'} } finally { Pop-Location }; if((Get-FileHash -LiteralPath $bin -Algorithm SHA256).Hash -ne '4beefd43940cad7c90388a7aacc286299bb49663e0829873ddef894dab582a15'){throw ('Unexpected binary digest; build retained at '+$work)}; [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($env:OUT)))|Out-Null; [IO.File]::Copy($bin,$env:OUT,$false); Write-Output ('Built locally: '+$env:OUT); Write-Output ('Build files (optional cleanup): '+$work)"
+if errorlevel 1 exit /b 1
 exit /b 0
-:fail
-rmdir /s /q "%WORK%"
-echo Build failed. No unverified engine was installed.
-exit /b 1

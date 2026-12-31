@@ -44,36 +44,41 @@ function compactTimeline(d){
 }
 const warnKeys=['target_overlap','insufficient_energy','insufficient_stamina','swap_cd','skill_cd','dash_cd','burst_cd'];
 const sourceCaps=Object.freeze({action:22,damage:23,energy:20,weapon:7,artifact:5,element:6,reaction:9,round:4});
-function eventOf(row,keys){
+const displayedKinds=Object.keys(sourceCaps),kindCodes=Object.fromEntries(displayedKinds.map((kind,i)=>[kind,i+1]));
+// Counting/selection uses exactly the same validation as materialization, but
+// doesn't build display objects for the thousands of unselected trace rows.
+const displayedActions=new Set(['attack','charge','skill','burst','swap','special_skill','low_plunge','high_plunge','plunge','aim','dash','jump','walk']);
+function eventOf(row,keys,kindOnly=false){
   if(!record(row)||!Number.isSafeInteger(row.frame)||row.frame<0)return null;
   const e=record(row.logs)?row.logs:{},msg=typeof row.msg==='string'?row.msg:'';
   const actor=Number.isInteger(row.char_index)&&row.char_index>=0&&row.char_index<keys.length?keys[row.char_index]:null;
-  let kind=row.event,label=null,extra={}; const add=(k,v)=>{if(v!==null&&v!==undefined)extra[k]=v};
+  let kind=row.event,label=null,extra=kindOnly?null:{}; const add=(k,v)=>{if(v!==null&&v!==undefined)extra[k]=v};
   switch(kind){
     case 'user':{
       const m=msg.match(/^go-team-round-end:([0-9]{1,2})$/);if(!m)return null;
-      kind='round';label='round-end';extra.round=Number(m[1])+1;break;
+      if(kindOnly)return 'round';kind='round';label='round-end';extra.round=Number(m[1])+1;break;
     }
     case 'action':
-      if(!actor||typeof e.action!=='string'||!new Set(['attack','charge','skill','burst','swap','special_skill','low_plunge','high_plunge','plunge','aim','dash','jump','walk']).has(e.action)||
+      if(!actor||typeof e.action!=='string'||!displayedActions.has(e.action)||
         !/^executed [a-z_]+(?:\[|$)/.test(msg)||msg.match(/^executed ([a-z_]+)/)?.[1]!==e.action)return null;
-      label=e.action;break;
-    case 'damage':
-      if(!actor||!numeric(e.damage)||!text(e.abil??msg))return null;
-      label=text(e.abil??msg);extra.amount=e.damage;add('element',text(e.ele));if(typeof e.crit==='boolean')extra.crit=e.crit;
+      if(kindOnly)return kind;label=e.action;break;
+    case 'damage':{
+      if(!actor||!numeric(e.damage))return null;
+      label=text(e.abil??msg);if(!label)return null;if(kindOnly)return kind;extra.amount=e.damage;add('element',text(e.ele));if(typeof e.crit==='boolean')extra.crit=e.crit;
       if(text(e.amp))add('reaction',text(e.amp));else if(text(e.cata))add('reaction',text(e.cata));break;
+    }
     case 'energy':{
       if(!actor||!['particle','adding energy','draining energy'].includes(msg))return null;
       const before=msg==='draining energy'?e.pre_drain:e.pre_recovery, after=msg==='draining energy'?e.post_drain:e.post_recovery;
       if(!numeric(before)||!numeric(after))return null;
-      label=msg;extra.energyBefore=before;extra.energyAfter=after;extra.amount=after-before;
+      if(kindOnly)return kind;label=msg;extra.energyBefore=before;extra.energyAfter=after;extra.amount=after-before;
       add('element',text(e.ele));add('source',text(e.source));break;
     }
     case 'weapon':case 'artifact':case 'reaction':
-      if(!actor||!text(msg))return null;label=text(msg);break;
+      if(!actor)return null;label=text(msg);if(!label)return null;if(kindOnly)return kind;break;
     case 'element':
       if(!actor||msg!=='application'||!text(e.applied_ele))return null;
-      label='application';extra.element=text(e.applied_ele);add('source',text(e.abil));break;
+      if(kindOnly)return kind;label='application';extra.element=text(e.applied_ele);add('source',text(e.abil));break;
     default:return null;
   }
   if(typeof e.target==='number'&&Number.isSafeInteger(e.target)&&e.target>=0)extra.target=e.target;
@@ -92,13 +97,16 @@ function sampleOf(t,data,keys,{controlSeed,relation}){
   if(paired&&!seedString(controlSeed))return null;
   const expected=controlSeed??data.sample_seed;
   if(!seedString(expected)||expected!==t.seed)return null;
-  const counts=Object.fromEntries(Object.keys(sourceCaps).map(k=>[k,0]));
-  for(const r of t.logs){const e=eventOf(r,keys);if(e)counts[e.kind]++;}
+  const counts=Object.fromEntries(displayedKinds.map(k=>[k,0]));
+  // One byte of temporary metadata per raw row; 0 means non-display event.
+  // This avoids a second validation pass without storing normalized objects.
+  const kinds=new Uint8Array(t.logs.length);
+  for(let i=0;i<t.logs.length;i++){const kind=eventOf(t.logs[i],keys,true);if(kind){counts[kind]++;kinds[i]=kindCodes[kind];}}
   const wanted={},seen={};for(const [k,count] of Object.entries(counts)){
     const keep=Math.min(sourceCaps[k],count);wanted[k]=new Set();seen[k]=0;
     for(let i=0;i<keep;i++)wanted[k].add(keep===1?0:Math.round(i*(count-1)/(keep-1)));
   }
-  const events=[];for(const r of t.logs){const e=eventOf(r,keys);if(e&&wanted[e.kind].has(seen[e.kind]++))events.push(e);}
+  const events=[];for(let i=0;i<kinds.length;i++){const code=kinds[i];if(code){const kind=displayedKinds[code-1];if(wanted[kind].has(seen[kind]++))events.push(eventOf(t.logs[i],keys));}}
   events.sort((a,b)=>a.frame-b.frame); // stable at coincident frames, native order preserved
   const totalEvents=Object.values(counts).reduce((a,b)=>a+b,0);
   return {scope:'sample',seed:t.seed,relation:paired?'ensemble-first-trial':'control-sample',events,totalEvents,rawLogRows:t.logs.length,truncated:events.length<totalEvents,counts};

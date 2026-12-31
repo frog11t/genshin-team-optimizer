@@ -73,6 +73,9 @@ export function proposeSupportWeaponNeighbors(inventory,members,loadout,{
    if(occupied.has(id)||weaponDataIssue(w)||starter.has(w.key)||((dormantHakushin||dormantAmber)&&w.key===prev.key)||type(w)!==expectedType||
      w.location&&!samePhysicalOwner(w.location,c)&&(allowBorrow===false||hasPhysicalOwner(protectedCharacters,w.location))||
      respectLocks&&w.lock&&!samePhysicalOwner(w.location,c)||numeric(w.level)<1)continue
+   // The anchor keeps all teammates fixed. A physical twin of the equipped
+   // weapon yields the exact same simulated input in this one-slot probe.
+   if(w.key===prev.key&&w.level===prev.level&&w.ascension===prev.ascension&&w.refinement===prev.refinement)continue
    const v=ownedWeaponBaseStats(w), scaled=numeric(v?.secondary?.value), sub=v?.secondary?.key
    const i=p.weapons.indexOf(w.key), preferred=i<0?0:Math.max(2,16-i*4)
    const er=sub==='enerRech_'?scaled:0

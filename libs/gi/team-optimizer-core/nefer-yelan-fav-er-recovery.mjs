@@ -3,6 +3,7 @@
 // Yelan remains mandatory Q each round; never invent energy or relax cadence.
 // https://keqingmains.com/q/yelan-quickguide/#ER_Requirements
 // https://keqingmains.com/q/nefer-quickguide/#Teams
+import {mayAssignPhysicalItem} from './physical-item-owner.mjs'
 import {indexOwnedPhysicalItems} from './physical-inventory-index.mjs'
 import {checkAssignment,gearKey} from './equipped-baseline.mjs'
 import {artifactDataIssue,weaponDataIssue} from './gear-inventory-validation.mjs'
@@ -26,7 +27,7 @@ export function proposeNeferYelanFavEr(inventory,failedRows,{options={}}={}){
  for(const r of drafts){
   const a=r.assignments,y=a.Yelan,occupied=new Set(members.map(c=>String(a[c].weaponId))),old=weapons.get(String(y.weaponId))
   if(!old||old.key==='FavoniusWarbow')continue
-  const legal=w=>!weaponDataIssue(w)&&w.key==='FavoniusWarbow'&&(!w.location||w.location==='Yelan'||!(options.allowBorrow===false||options.respectLocks&&w.lock||options.protectedCharacters?.includes(w.location)))
+  const legal=w=>!weaponDataIssue(w)&&w.key==='FavoniusWarbow'&&mayAssignPhysicalItem(w,'Yelan',options)
   const fav=[...weapons].filter(([id,w])=>!occupied.has(id)&&legal(w)).sort(([ia,a],[ib,b])=>b.refinement-a.refinement||b.level-a.level||b.ascension-a.ascension||ia.localeCompare(ib))[0]
   if(!fav)continue
   const [id,owned]=fav,changed={...y,weaponId:id,weapon:{...owned,id},key:JSON.stringify(y.artifactIds)+'|'+id}

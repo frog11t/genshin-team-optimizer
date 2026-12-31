@@ -1,0 +1,147 @@
+--- a/internal/characters/danica/burst.go
++++ b/internal/characters/danica/burst.go
+@@ -34,6 +34,10 @@
+ 
+ func (c *char) Burst(p map[string]int) (action.Info, error) {
+ 	rad := c.radiance()
++	guardAtkSnapshot := -1.0
++	if rad && c.inGuard() {
++		guardAtkSnapshot = c.baseAtk()
++	}
+ 	tl := c.TalentLvlBurst()
+ 	for i, hm := range burstHitmarks {
+ 		ai := info.AttackInfo{
+@@ -72,7 +76,7 @@
+ 			c.Core.QueueAttack(extra, ap, hm, hm+2)
+ 		}
+ 	}
+-	c.QueueCharTask(func() { c.riteBuff(rad) }, burstHitmarks[0])
++	c.QueueCharTask(func() { c.riteBuff(rad, guardAtkSnapshot) }, burstHitmarks[0])
+ 	c.SetCD(action.ActionBurst, 18*60)
+ 	c.ConsumeEnergy(5)
+ 	return action.Info{
+@@ -84,7 +88,7 @@
+ }
+ 
+ // riteBuff: for 20s, Royal Guard raises party ATK, Cleaner fills Will and raises Will to Purge DMG (purge()).
+-func (c *char) riteBuff(castInRadiance bool) {
++func (c *char) riteBuff(castInRadiance bool, guardAtkSnapshot float64) {
+ 	if castInRadiance {
+ 		c.AddStatus(burstBuffKey, burstDur, false)
+ 		if c.form == formCleaner {
+@@ -111,7 +115,11 @@
+ 				if !c.inGuard() || !(c.StatusIsActive(burstBuffKey) || (c.StatusIsActive(lateGuardRiteKey) && c.radiance())) {
+ 					return nil
+ 				}
+-				m[attributes.ATK] = min(burstAtkRatio[tl]*c.baseAtk(), burstAtkMax[tl]) * guardMult
++				atk := guardAtkSnapshot
++				if atk < 0 {
++					atk = c.baseAtk()
++				}
++				m[attributes.ATK] = min(burstAtkRatio[tl]*atk, burstAtkMax[tl]) * guardMult
+ 				return m
+ 			},
+ 		})
+--- /dev/null
++++ b/internal/tests/characters/danica_rite_snapshot_test.go
+@@ -0,0 +1,100 @@
++package characters
++
++import (
++	"fmt"
++	"github.com/genshinsim/gcsim/pkg/core/action"
++	"github.com/genshinsim/gcsim/pkg/core/attacks"
++	"github.com/genshinsim/gcsim/pkg/core/attributes"
++	"github.com/genshinsim/gcsim/pkg/core/combat"
++	"github.com/genshinsim/gcsim/pkg/core/event"
++	"github.com/genshinsim/gcsim/pkg/core/info"
++	"github.com/genshinsim/gcsim/pkg/core/keys"
++	"github.com/genshinsim/gcsim/pkg/core/player/character"
++	"github.com/genshinsim/gcsim/pkg/enemy"
++	"github.com/genshinsim/gcsim/pkg/modifier"
++	"github.com/genshinsim/gcsim/pkg/reactable"
++	"math"
++	"testing"
++)
++
++func TestDanicaGuardRiteSnapshotsAttack(t *testing.T) {
++	for _, cons := range []int{0, 1, 2, 6} {
++		for _, duration := range []int{90, 250} {
++			for _, seed := range []int64{1, 7, 23} {
++				t.Run(fmt.Sprintf("C%d/duration%d/seed%d", cons, duration, seed), func(t *testing.T) {
++					c, d := danicaRiteCore(t, cons)
++					c.Rand.Seed(seed)
++					k := c.Player.ByIndex(0)
++					danicaRiteAction(t, c, action.ActionSwap, keys.Danica, 70)
++					if cons < 2 {
++						danicaRiteAction(t, c, action.ActionSkill, keys.Danica, 70)
++					}
++					danicaRiteAction(t, c, action.ActionSwap, keys.Kaeya, 70)
++					target := c.Combat.PrimaryTarget().(*enemy.Enemy)
++					target.SetAuraDurability(info.ReactionModKeyElectro, 100, 1)
++					reacted := 0
++					c.Events.Subscribe(event.OnStellarConduct, func(args ...any) { reacted++ }, "rite-real-reaction")
++					for range 2 {
++						c.QueueAttack(info.AttackInfo{ActorIndex: 0, Abil: "Guard setup Cryo", AttackTag: attacks.AttackTagElementalArt, Element: attributes.Cryo, Durability: 25, Mult: 1, ICDTag: attacks.ICDTagNone}, combat.NewSingleTargetHit(target.Key()), 0, 0)
++						danicaRiteAdvance(c, 10)
++					}
++					danicaRiteAction(t, c, action.ActionSwap, keys.Danica, 70)
++					if reacted < 1 || !d.StatusIsActive("danica-royal-guard") || !d.StatusIsActive(reactable.PolestarFieldKey) {
++						t.Fatalf("invalid Guard setup: reactions=%d Guard=%v field=%v", reacted, d.StatusIsActive("danica-royal-guard"), d.StatusIsActive(reactable.PolestarFieldKey))
++					}
++					baseRecipient := k.TotalAtk()
++					baseDanica := func() float64 {
++						return d.SelectStat(true, attributes.BaseATK, attributes.ATKP, attributes.ATK).TotalATK()
++					}
++					buff := func(key string, amount float64, duration int) {
++						m := make([]float64, attributes.EndStatType)
++						m[attributes.ATK] = amount
++						d.AddStatMod(character.StatMod{Base: modifier.NewBase(key, duration), AffectedStat: attributes.ATK, Amount: func() []float64 { return m }})
++					}
++					unbuffed := baseDanica()
++					buff("snapshot-precast-temp", 600, duration)
++					castATK := baseDanica()
++					if math.Abs(castATK-unbuffed-600) > 1e-6 {
++						t.Fatalf("invalid temporary ATK setup: %.3f, %.3f", unbuffed, castATK)
++					}
++					ratio := .055
++					if cons >= 3 {
++						ratio = .07
++					}
++					expected := math.Min(ratio*castATK, ratio*4000)
++					if cons >= 1 {
++						expected *= 2
++					}
++					castFrame := c.F
++					if err := c.Player.Exec(action.ActionBurst, keys.Danica, nil); err != nil {
++						t.Fatal(err)
++					}
++					danicaRiteAdvance(c, 80)
++					if !d.StatusIsActive("danica-rite") {
++						t.Fatal("ordinary in-field Rite unavailable")
++					}
++					compare := func(stage string, want float64) {
++						t.Helper()
++						if got := k.TotalAtk() - baseRecipient; math.Abs(got-want) > 1e-6 {
++							t.Errorf("%s: party share %.5f want %.5f (cast ATK %.5f, current %.5f)", stage, got, want, castATK, baseDanica())
++						}
++					}
++					compare("initial share", expected)
++					danicaRiteAdvance(c, castFrame+duration+5-c.F)
++					if math.Abs(baseDanica()-unbuffed) > 1e-6 {
++						t.Fatalf("temporary ATK did not expire: %.5f vs %.5f", baseDanica(), unbuffed)
++					}
++					compare("pre-cast ATK expired", expected)
++					buff("snapshot-postcast-temp", 2000, 120)
++					compare("new ATK after cast", expected)
++					if got := d.TotalAtk() - baseDanica(); math.Abs(got-expected) > 1e-6 {
++						t.Errorf("self share %.5f want %.5f", got, expected)
++					}
++					compare("self-share evaluated", expected)
++					danicaRiteAdvance(c, castFrame+70+1205-c.F)
++					compare("original window expired", 0)
++				})
++			}
++		}
++	}
++}

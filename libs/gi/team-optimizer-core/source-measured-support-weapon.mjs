@@ -1,3 +1,4 @@
+import {mayAssignPhysicalItem} from './physical-item-owner.mjs'
 import {indexOwnedPhysicalItems} from './physical-inventory-index.mjs'
 import {weaponDataIssue} from './gear-inventory-validation.mjs'
 import {checkAssignment,gearKey} from './equipped-baseline.mjs'
@@ -24,8 +25,7 @@ export function proposeSourceMeasuredSupportWeapons({carry,confirmed,perTeam,inv
  if(prev?.key!=='FavoniusSword')return []
  const occupied=new Set(anchor.members.map(k=>String(anchor.assignments[k].weaponId)))
  const allowed=([id,w])=>!occupied.has(id)&&!weaponDataIssue(w)&&
-  (!w.location||w.location===x.member||prior.options.allowBorrow!==false&&
-   !(prior.options.respectLocks&&w.lock)&&!prior.options.protectedCharacters?.includes(w.location))
+  mayAssignPhysicalItem(w,x.member,prior.options)
  const options=[...byId].filter(allowed),seen=new Set(confirmed.filter(r=>sameRoster(r.members,x.members)&&r.rotation?.id===anchor.rotation.id).map(r=>gearKey(r.assignments,r.members)))
  const drafts=[]
  for(const wanted of x.weapons){

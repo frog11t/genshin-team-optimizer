@@ -52,3 +52,17 @@ test('protect fixed weapons, borrowed/tracked weapon locks and unavailable or du
  const noOwnedArt={...good,artifacts:good.artifacts.filter(a=>a.id!=='Diona3')};assert.equal(proposeNeferYelanFavEr(noOwnedArt,[row]),null)
  assert.equal(proposeNeferYelanFavEr({...good,weapons:[...good.weapons,{...good.weapons[0]}]},[row]),null)
 })
+
+test('recovery cannot equip a locked unassigned bow and must use the legal spare even when weaker',()=>{
+ const {good,row}=fixture()
+ Object.assign(good.weapons.find(w=>w.id==='free'),{location:'',lock:true})
+ Object.assign(good.weapons.find(w=>w.id==='free-lower-refine'),{location:'',lock:false})
+ const select=options=>proposeNeferYelanFavEr(good,[row],{options})?.row.assignments.Yelan.weaponId
+ assert.equal(select({respectLocks:true}),'free-lower-refine')
+ assert.equal(select({respectLocks:false}),'free')
+ // A protected Traveler refers to one physical owner, regardless of element.
+ Object.assign(good.weapons.find(w=>w.id==='free'),{location:'TravelerF',lock:false})
+ assert.equal(select({protectedCharacters:['TravelerCryo']}),'free-lower-refine')
+ Object.assign(good.weapons.find(w=>w.id==='free'),{location:'Yelan',lock:true})
+ assert.equal(select({respectLocks:true,allowBorrow:false}),'free')
+})

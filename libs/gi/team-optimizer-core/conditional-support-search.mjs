@@ -7,6 +7,8 @@ import {gearKey,checkAssignment,EQUIPPED_SLOTS} from './equipped-baseline.mjs'
 import {artifactDataIssue,weaponDataIssue} from './gear-inventory-validation.mjs'
 import {supportedEngineRoster} from './engine-catalog.mjs'
 import {conditionalSourcedRosters,conditionalBuiltinRotations} from './dps-registry.mjs'
+import {isAdvancedMityaSource} from './sourced-mitya-diona.mjs'
+import {proposeMityaDionaGear} from './mitya-diona-energy-gear.mjs'
 
 const CAP=12, DRAFTS=2
 const sameMembers=(a,b)=>Array.isArray(a)&&Array.isArray(b)&&a.length===4&&b.length===4&&new Set(a).size===4&&b.every(k=>a.includes(k))
@@ -116,7 +118,8 @@ export async function conditionalSupportSearch({b,gearInventory,searchGear,gearO
  async function measure({members,profile,info,group}){
   signal?.throwIfAborted()
   const mandatory=Object.values(profile.requiredBursts??{}).some(n=>Number.isFinite(n)&&n>0)
-  const roster=JSON.stringify([members[0],...members.slice(1).sort(),mandatory])
+  const advancedMitya=isAdvancedMityaSource(profile)
+  const roster=JSON.stringify([members[0],...members.slice(1).sort(),mandatory,advancedMitya])
   let drafts=gearCache.get(roster)
   if(!drafts){
    // Same physical gear floor, hard locks and selected Traveler weapon
@@ -137,6 +140,11 @@ export async function conditionalSupportSearch({b,gearInventory,searchGear,gearO
    // stronger energy-focused draft. Preserve physical ownership, hard locks
    // and the original profile; no stat/item or cooldown is fabricated.
    for(const candidate of ordinary){add(candidate);if(drafts.length)break}
+   if(advancedMitya&&drafts.length<DRAFTS){
+    // The same source-specific owned ER package also supplies a real C0
+    // diagnostic; it is never promoted to the source's valid lane.
+    for(const candidate of proposeMityaDionaGear(gearInventory,members,(inventory,roster,o)=>({builds:search(o)}),{options,limit:1}))add(candidate)
+   }
    if(mandatory&&drafts.length<DRAFTS){
     const profiles=Object.fromEntries(members.map(c=>[c,{...options.profiles?.[c],
       weights:{...options.profiles?.[c]?.weights,enerRech_:Math.max(6,options.profiles?.[c]?.weights?.enerRech_??0)},

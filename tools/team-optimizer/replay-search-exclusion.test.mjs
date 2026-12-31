@@ -9,8 +9,10 @@ const replayCode=src.slice(start,end)
 const allReady={teamCapabilitiesSettled:true,caps:{mainDpsRequired:true},inventory:{},sharedInventoryFresh:true,isLocal:true,running:null,localInventoryBusy:false,comparisonRunning:false,teamHistoryLoading:false,teamPendingKey:null}
 function harness({running=null,liveReplays=new Set()}={}){
  const calls=[],pending=[],button={disabled:false},out={textContent:'',replaceChildren(){}},nodes={start:{},carry:{value:'Navia'},'manual-rotation':{value:'x'},'dps-goal':{value:'average'}}
- const ctx=vm.createContext({...allReady,running,liveReplays,AbortController,runButton:button,out,area:{value:'navia attack;'},
+ const ctx=vm.createContext({...allReady,running,liveReplays,AbortController,activeReplay:null,resultReplays:new Set(),scoreServiceChanged:false,wrapper:{isConnected:true},runButton:button,out,area:{value:'navia attack;'},
   members:['Navia','Furina','Bennett','Xilonen'],gear:{},meta:{},rounds:{value:2},make:()=>({body:'navia attack;'}),
+  // This harness checks only concurrent request exclusion, not receipt validity.
+  verifiedReplayReceipt:()=>({reference:null,strict:true}),
   goodForRequest:()=>({}),$:k=>nodes[k],el:()=>({append(){}}),replayCard:()=>({}),
   renderComparisonQueueControls(){},refreshTeamRecent(){},carryMode:()=> 'automatic',manualActive:()=>false,
   sourceSearchState:()=>true,fixedActive:()=>false,locks:[],refreshSearchState(){},

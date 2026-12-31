@@ -37,8 +37,25 @@ const audited = Object.freeze({
   // Exact aliases with Tighnari finishing the same source: one Wreath and
   // eight Clusterbloom projectiles land after the marker, last at +45f.
   'source-WrBDMrqRLHtD': [['Tighnari','Dori'], /tighnari skill,aim:3;\s*$/, 50],
-  'source-bT8Wd6rGg7mN': [['Tighnari','RaidenShogun'], /tighnari skill,aim,burst,aim:2;\s*$/, 50],
-  'source-zh6pJTNH7Jmb': [['Tighnari','RaidenShogun'], /tighnari skill,aim,burst,aim:2;\s*$/, 50],
+  // In the two E-CA-Q-2CA sources, C6's faster aimed shots leave the final
+  // secondary Q shaft in flight until +53f. Keep C0–C5 and Dori unchanged.
+  'source-bT8Wd6rGg7mN': [['Tighnari','RaidenShogun'], /tighnari skill,aim,burst,aim:2;\s*$/, 50,54],
+  'source-zh6pJTNH7Jmb': [['Tighnari','RaidenShogun'], /tighnari skill,aim,burst,aim:2;\s*$/, 50,54],
+  // Keqing and Tighnari lead aliases: both terminal Q-ready branches end in
+  // two Wreath shots. The final Wreath and eight Clusterblooms resolve after
+  // the last marker; C6 can also leave its last burst shaft pending at +53f.
+  'source-tNCrtmpDPknf': [['Keqing','Tighnari'], /if \.tighnari\.burst\.ready\s*\{\s*tighnari burst,aim:2;\s*\}\s*else\s*\{\s*tighnari aim:2;\s*\}\s*$/, 54],
+  // The final Hurricane arrow hits at +10f; its own Pressurized Collapse
+  // follows at +43f. No wait is added between rounds. Both profiles
+  // end on one remaining Hurricane shot at C0, C1 and C6.
+  'source-jhwp9ptPhRcq': ['Faruzan', /faruzan aim:2,skill,aim:1;\s*$/, 44],
+  'source-WnQDrQjwfqb9': [['Faruzan','KaedeharaKazuha'], /lanyan skill:2;faruzan aim:1;\s*$/, 44],
+  // The two Bennett/Xiangling/Klee endings release N1C; the last CA lands +56f
+  // (including the enhanced case). The Fischl/Durin source instead ends
+  // on N3, whose last normal and optional same-frame hits land +10f.
+  'source-guide-klee-bennett-xiangling-kaedeharakazuha': ['Klee', /(?:klee attack,charge;\s*){4}$/, 57],
+  'source-guide-klee-bennett-xiangling-furina': ['Klee', /(?:klee attack,charge;\s*){4}$/, 57],
+  'source-guide-cross-klee-durin-chev-fischl': ['Klee', /klee attack,skill\[release=0\],burst,attack:3,skill,(?:attack:3,){4}attack:3;\s*$/, 11],
   'source-kwkK9dtnBrMn': ['Yelan', /yelan skill,attack,aim;\s*$/, 12],
   'source-M7FR6fGJzzt7': ['Tartaglia', /tartaglia aim;\s*$/, 12],
   'source-GbBbjQPzhPgf': ['Tartaglia', /tartaglia aim;\s*$/, 12],
@@ -57,7 +74,7 @@ export function verifiedTerminalFrames(profile){
     return Number.isInteger(profile.terminalConstellation)&&profile.terminalConstellation>=4?330:130
   const row=Object.hasOwn(audited,id)?audited[id]:null
   if(!row||!(Array.isArray(row[0])?row[0].includes(profile.members?.[0]):profile.members?.[0]===row[0])||!row[1].test(profile.body))return null
-  return row[2]
+  return profile.terminalConstellation===6&&row[3]?row[3]:row[2]
 }
 export function terminalSettlementFrames(profile){
   const declared=Number.isInteger(profile?.settleFrames)&&profile.settleFrames>0&&profile.settleFrames<=180?profile.settleFrames:0

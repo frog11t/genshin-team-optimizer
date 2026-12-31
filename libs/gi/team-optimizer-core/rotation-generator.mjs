@@ -1,3 +1,4 @@
+import {matchesSandF2p} from './sourced-sandrone-f2p.mjs'
 import {rotationBehaviorKey} from './rotation-behavior.mjs'
 import { carryCombosFor } from './carry-combos.mjs'
 // Composed rotation candidates for the local experimental gcsim adapter.
@@ -352,6 +353,9 @@ export function generatedProfiles(members, opts={}) {
   // cannot prove that sequence; retain only real curated source profiles.
   // 7.3: https://mobalytics.gg/genshin-impact/characters/danica-build-guide
   if (members[0]==='Sandrone' && members.includes('Danica')) return [];
+  // This roster was not generated previously. A hard-Q source must not
+  // be replaced with an unverified optional-Q generated route.
+  if(matchesSandF2p(members)) return [];
   // A profiled ally may be a sub-DPS; never promote it over the selected lead.
   const carry=members[0];
   const s=members.filter(c=>c!==carry);

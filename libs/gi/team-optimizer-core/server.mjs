@@ -1,6 +1,24 @@
+import {validateRerollOptions,evaluateArtifactReroll} from './artifact-reroll.mjs'
+import {cmcAlyYaeBurstGearRoster,cmcAlyYaeBurstGearProfile,sameCmcAlyYaeCadence,proposeCmcAlyYaeBurstGear} from './cmc-alyosha-yae-burst-gear.mjs'
+import {cmcAlyC0EnergyRoster,cmcAlyC0EnergyProfile,proposeCmcAlyC0Energy} from './cmc-alyosha-c0-owned-energy.mjs'
+import {honorNicoleGearRoster,honorNicoleGearProfile,proposeHonorNicoleGear} from './honor-nicole-owned-gear.mjs'
+import {sandCmcGearRoster,sandCmcGearProfile,proposeSandCmcSwirlEnergy,proposeSandCmcSwirlMixed,preservesSandCmcMixedCadence} from './sandrone-cmc-swirl-gear.mjs'
+import {proposeYaeStellarOwnedGear,yaeStellarSourceRoster,yaeStellarSourceProfile,preservesYaeStellarCadence} from './yae-stellar-owned-gear.mjs'
+import {proposeEscoStellarSupportGear,escoStellarSupportProfile,escoStellarSupportRoster,preservesEscoStellarCadence} from './esco-stellar-support-gear.mjs'
+import {proposeNicoleStellarAtk,nicoleStellarProfile,nicoleStellarRoster} from './nicole-stellar-atk-gear.mjs'
+import {proposeQiqiConduct,qiqiSourceProfile,qiqiSourceRoster} from './qiqi-conduct-gear.mjs'
+import {conductChoices,getConductProfile,conductDrafts,rankConductDrafts} from './sandrone-conduct-picker.mjs'
+import {proposeOdetteStellarSupportGear} from './odette-stellar-support-gear.mjs'
+import {proposeValeriySupportGear} from './valeriy-support-gear.mjs'
+import {proposeVesnaStellarGear} from './vesna-stellar-gear.mjs'
+import {honorNoDanicaId,honorNoDanicaRoster,proposeHonorNoDanicaEnergy} from './sourced-anastasya-yae-alyosha.mjs'
+import {stellarSupportOrigin,stellarSupportGearSources} from './sourced-stellar-support-views.mjs'
+import {energyDraftSource,proposeExactOwnedEnergy} from './mizuki-love-energy.mjs'
 import {proposeCynoMityaGear} from './sourced-cyno-mitya.mjs'
 import {proposeWrioMityaGear} from './sourced-wrio-mitya.mjs'
 import {proposeMityaSucroseGear} from './sourced-mitya-sucrose.mjs'
+import {proposeMityaDionaGear,mityaDionaRoster} from './mitya-diona-energy-gear.mjs'
+import {isAdvancedMityaSource} from './sourced-mitya-diona.mjs'
 import {proposeSandroneDanicaGear} from './sourced-sandrone-danica.mjs'
 import {isNoelleSourceDriver,proposeNoelleSourceDriver} from './noelle-source-driver-gear.mjs'
 import {samePhysicalOwner,hasPhysicalOwner} from './physical-item-owner.mjs'
@@ -13,6 +31,8 @@ import {indexGoodCharacters, travelerTrainingInventory, characterInputIssue} fro
 import {indexOwnedPhysicalItems} from './physical-inventory-index.mjs'
 import {artifactDataIssue,weaponDataIssue} from './gear-inventory-validation.mjs'
 import {rotationBehaviorKey as profileKey} from './rotation-behavior.mjs'
+import {verifiedTerminalFrames} from './terminal-settlement.mjs'
+import {editedNeferTail} from './nefer-terminal-tail.mjs'
 import {mainDpsStatus} from './main-dps-role.mjs'
 import {roleDetails,secondaryEvidence,secondaryCandidateQueues,secondaryRows} from './other-carry-results.mjs'
 import {rotationEase} from './rotation-ease.mjs'
@@ -62,7 +82,7 @@ import {ENGINE_ACTORS, ENGINE_CARRIES, ENGINE_TRAVELERS, supportedEngineRoster} 
 import {conditionalSupportSearch} from './conditional-support-search.mjs'
 import {customBaseUnmetConstellations} from './dps-registry.mjs'
 
-export const TEAM_OPTIMIZER_BUILD='combat-audit-v6-v0.1.8-beta'
+export const TEAM_OPTIMIZER_BUILD='combat-audit-v7-v0.1.9-beta'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const core = new URL('./', import.meta.url)
@@ -149,9 +169,15 @@ function findCustomBase(spec,profiles){
 function customProfile(spec,base,carry){
   if(base&&spec.body===base.body.trim())return {...base,kind:'custom',baseId:base.id,label:'Моя ротация'}
   if(spec.exactBaseOnly)return null
+  // Exact replay above retains every authored policy. A changed final action
+  // must not inherit a wait verified for an entirely different projectile.
+  // An explicit end wait in the edited script also supersedes a hidden one.
+  const explicitEndWait=/(?:^|[;}])\s*wait\(\s*\d+\s*\);\s*$/.test(spec.body)
+  const oldAudited=base&&verifiedTerminalFrames(base)
+  const keepsTail=!explicitEndWait&&(!oldAudited||verifiedTerminalFrames({...base,body:spec.body})===oldAudited)
   return {id:'custom-local',baseId:spec.baseId,label:'Моя ротация',kind:'custom',body:spec.body,
-    active:base?.active??carry.toLowerCase(),members:base?.members??spec.members,distance:base?.distance,settleFrames:base?.settleFrames,
-    customTail:base?.id==='nefer-two-swaps'?'nefer-two-swaps':undefined}
+    active:base?.active??carry.toLowerCase(),members:base?.members??spec.members,distance:base?.distance,settleFrames:keepsTail?base?.settleFrames:undefined,
+    customTail:keepsTail?editedNeferTail(base,spec.body):undefined}
 }
 export function validateInput(b) {
   if (!plain(b) || !plain(b.inventory) || !Array.isArray(b.inventory.characters) ||
@@ -215,6 +241,43 @@ function loadModules() {
 // The strict-capable local engine can certify every final iteration. Older
 // compatible engines retain their existing sample-only contract, explicitly labelled.
 const nativeRoundProofAvailable=async (sim,executable)=>Boolean(executable&&await sim?.hasNativeRoundProof?.(executable))
+export async function runArtifactReroll(raw,deps={}){
+  if(!plain(raw)||!Array.isArray(raw.members)||raw.members.length!==4||raw.members.some(x=>!own(x))||raw.carry!==raw.members[0]||new Set(raw.members).size!==4)
+    throw fail('Сначала выбери сохранённый результат с полным отрядом.')
+  const options=validateRerollOptions(raw,raw.members)
+  const rounds=raw.rounds??2
+  if(!Number.isInteger(rounds)||rounds<2||rounds>6)throw fail('Доступны от 2 до 6 кругов.')
+  const b=validateInput({...raw,mode:'gear',objective:'average',locked:raw.members.slice(1),excluded:[],rounds})
+  if(!b.customRotation)throw fail('Не удалось прочитать выбранную ротацию.')
+  const idOk=x=>typeof x==='string'&&x.length>0&&x.length<=200&&!/[\u0000-\u001F]/.test(x)
+  if(!plain(raw.loadout)||Object.keys(raw.loadout).length!==4)throw fail('Не получилось прочитать экипировку выбранного отряда.')
+  const loadout=Object.create(null)
+  for(const k of raw.members){
+    const g=raw.loadout[k]
+    if(!plain(g)||!idOk(g.weaponId)||!Array.isArray(g.artifactIds)||g.artifactIds.length!==5||g.artifactIds.some(x=>x!==null&&!idOk(x)))
+      throw fail('Нужно оружие и список слотов артефактов для '+k+'.')
+    loadout[k]={weaponId:g.weaponId,artifactIds:[...g.artifactIds]}
+  }
+  if(checkAssignment(loadout,raw.members,{allowPartial:true}).length)throw fail('Один предмет назначен дважды.')
+  const {sim}=deps.modules??await loadModules(),executable=deps.executable
+  if(!executable||!await nativeRoundProofAvailable(sim,executable)||!await sim.supportsSeed?.(executable))throw fail('Нет совместимого движка для проверки всех прогонов.',503)
+  const memory=()=>{if(sim.hasMemoryReserve?.()===false)throw fail(sim.MEMORY_PRESSURE??'Недостаточно свободной памяти.',503)}
+  memory()
+  const known=sim.availableRotations(b.inventory,loadout,raw.members)
+  const selected=findCustomBase(b.customRotation,known),profile=customProfile(b.customRotation,selected,b.carry)
+  if(!profile)throw fail('Исходная ротация недоступна для выбранной экипировки.')
+  const seed=254123,meta={rounds,objective:'average',seed,nativeRoundProof:true,freezable:b.freezable,targetLevel:b.targetLevel,targetResistance:b.targetResistance,members:raw.members}
+  const evaluate=async(inventory,gear)=>{
+    memory()
+    const result=await sim.simulateTeam({inventory,simMemo:sim.createSimulationMemo?.(inventory),loadout:gear,members:raw.members,profileId:profile.id,fixedProfile:profile,
+      rounds,iterations:96,freezable:b.freezable,targetLevel:b.targetLevel,targetResistance:b.targetResistance,
+      executable,seed,signal:deps.signal,timeoutMs:25000,audit:true,requireNativeRoundProof:true})
+    if(result.resourceBlocked)throw fail(result.reason,503)
+    return result
+  }
+  return evaluateArtifactReroll({inventory:b.inventory,loadout,members:raw.members,options,evaluate,signal:deps.signal,meta})
+}
+
 export async function runRotationReplay(raw,deps={}){
   if(!plain(raw)||!Array.isArray(raw.members)||raw.members.length!==4||raw.members.some(x=>!own(x))||raw.carry!==raw.members[0]||new Set(raw.members).size!==4)
     throw fail('Сначала выбери сохранённый результат с полным отрядом.')
@@ -240,6 +303,11 @@ export async function runRotationReplay(raw,deps={}){
   if(!deps.executable)throw fail('Локальный симулятор недоступен. Запусти полный оптимизатор.')
   const seeded=typeof sim.supportsSeed==='function'&&await sim.supportsSeed(deps.executable)?254123:undefined
   const requireNativeRoundProof=await nativeRoundProofAvailable(sim,deps.executable)
+  // The HTTP server only grants this when it has exactly one request slot.
+  // Ordinary optimizer search and parallel source-gear routes remain unchanged.
+  const replayWorkers=deps.exclusiveNativeReplay===true&&requireNativeRoundProof&&seeded!==undefined&&
+    typeof sim.supportsOrderedNativeWorkers==='function'&&await sim.supportsOrderedNativeWorkers(deps.executable)
+    ?Math.min(4,searchWorkerLimit(deps.concurrency)):1
   const known=sim.availableRotations(b.inventory,loadout,raw.members)
   const selected=findCustomBase(b.customRotation,known)
   const profile=customProfile(b.customRotation,selected,b.carry)
@@ -247,7 +315,7 @@ export async function runRotationReplay(raw,deps={}){
   const go=async p=>{
    const result=await sim.simulateTeam({inventory:b.inventory,simMemo,loadout,members:raw.members,profileId:p.id,fixedProfile:p,rounds,
     iterations:96,freezable:b.freezable,targetLevel:b.targetLevel,targetResistance:b.targetResistance,
-    executable:deps.executable,seed:seeded,signal:deps.signal,timeoutMs:25000,audit:true,requireNativeRoundProof})
+    executable:deps.executable,seed:seeded,signal:deps.signal,timeoutMs:25000,audit:true,requireNativeRoundProof,...(replayWorkers>1?{optimizerOrderedWorkers:replayWorkers}:{})})
    if(result.resourceBlocked)throw fail(result.reason,503)
    return result
   }
@@ -255,6 +323,41 @@ export async function runRotationReplay(raw,deps={}){
   const before=!selected?null:selected.body.trim()===profile.body.trim()?edited:await go(selected)
   return {custom:edited,reference:before,referenceLabel:selected?.label??null,rotation:profile,
     meta:{rounds,objective:b.objective,seed:seeded??null,nativeRoundProof:requireNativeRoundProof,freezable:b.freezable,targetLevel:b.targetLevel,targetResistance:b.targetResistance,members:raw.members}}
+}
+// Explicit, independent guide comparison on OWN gear; ordinary search, its
+// additional rows, global ranking and saved history are entirely unchanged.
+export async function runSourceGear(raw,deps={}){
+ const allowed=new Set(['mode','carry','locked','excluded','guideId','inventory','rounds','objective','freezable','targetLevel','targetResistancePct','artifactLevelFilter','gearPolicy'])
+ if(!plain(raw)||Object.keys(raw).some(k=>!allowed.has(k))||raw.mode!=='gear'||typeof raw.guideId!=='string')
+   throw fail('Закрепи полный отряд и выбери готовый гайд.')
+ const b=validateInput(raw), m=[b.carry,...b.locked],p=getConductProfile(raw.guideId,m,b.inventory)
+ if(!p){
+  const guide=conductChoices.find(c=>c.id===raw.guideId&&sameRoster(c.members,m))
+  if(guide?.requiresConstellations?.Diona===6)throw fail('Для этого гайда требуется Диона C6.')
+  throw fail('Этот гайд не относится к выбранному отряду.')
+ }
+ const {sim,gear,teams}=deps.modules??await loadModules(),executable=deps.executable
+ if(!executable||!await nativeRoundProofAvailable(sim,executable)||!await sim.supportsSeed(executable))throw fail('Нет совместимого движка для проверки всех прогонов.',503)
+ const memory=()=>{if(sim.hasMemoryReserve?.()===false)throw fail(sim.MEMORY_PRESSURE,503)}
+ memory()
+ // Reuse the guide's canonical damage dealer and actor order independently
+ // of the selected support; the result envelope still records the selection.
+ const canonical=p.members
+ const team=teams.findTeams({characters:b.inventory.characters,carry:canonical[0],locked:canonical.slice(1),excluded:b.excluded,limit:Infinity}).teams.find(t=>sameRoster(t.members,canonical))
+ const {gearInventory}=teamGearInventory(b.inventory,b.artifactLevelFilter)
+ const ds=conductDrafts(gearInventory,canonical,gear.searchGear,{roles:team?.roles??{},borrow:true,respectLocks:b.respectLocks,
+  characterWeaponTypes:sim.knownCharacterWeaponTypes,weaponTypes:{...b.weaponTypes,...sim.knownWeaponTypes}})
+ const context={rounds:b.rounds,seed:254123,targetLevel:b.targetLevel,targetResistance:b.targetResistance}
+ const simMemo=sim.createSimulationMemo?.(b.inventory)
+ const simulate=async(profile,loadout)=>{
+  memory()
+  const result=await sim.simulateTeam({...context,inventory:b.inventory,members:canonical,loadout,simMemo,executable,profileId:profile.id,fixedProfile:profile,
+   freezable:b.freezable,iterations:96,audit:true,requireNativeRoundProof:true,signal:deps.signal,timeoutMs:7500})
+  if(result.resourceBlocked)throw fail(result.reason,503)
+  return result
+ }
+ const output=await rankConductDrafts({profile:p,drafts:ds,members:m,objective:b.objective,context,simulate,signal:deps.signal})
+ return {...output,guideId:p.id,objective:b.objective}
 }
 export async function runSearch(raw, deps={}) {
   const b=validateInput(raw)
@@ -320,6 +423,7 @@ export async function runSearch(raw, deps={}) {
   if(executable&&sim.hasMemoryReserve?.()===false)throw fail(sim.MEMORY_PRESSURE,503)
   const fixedSeed=executable&&typeof sim.supportsSeed==='function'&&await sim.supportsSeed(executable)?254123:undefined
   const strictFinalEvidence=await nativeRoundProofAvailable(sim,executable)
+  const sweepContext={seed:fixedSeed,rounds:b.rounds,targetLevel:b.targetLevel,targetResistance:b.targetResistance}
   const inactiveDeepwood=row=>row.members.filter(k=>row.assignments?.[k]?.uncreditedSet==='DeepwoodMemories').length
   const findDeepwoodTiePeer=(row,peers,iterations)=>{
     const inactive=inactiveDeepwood(row)
@@ -345,6 +449,9 @@ export async function runSearch(raw, deps={}) {
     await new Promise(resolve=>setImmediate(resolve));progress('gear',gearDone,supportedTeams.length)
     const profile=furinaC6PlungeGear(b.inventory,team.members)??furinaCandaceStudyGear(b.inventory,team.members)??budgetCoreDpsGear(b.carry)??additionalMainDpsGear(b.carry)??expandedPersonalGear(team.members)
     const options={roles:team.roles,limit:6,maxBuilds:6,teamBuilds:6,respectLocks:b.respectLocks,
+      // Keep the original Guard gear beam and its refinements as controls.
+      // Source-derived ATK/ER Guard candidates below are additive, not a replacement.
+      ...(team.members[0]!=='Danica'&&team.members.includes('Danica')?{_danicaLegacyGuard:true}:{}),
       weaponTypes:RV_PROBE_CARRIES.includes(b.carry)?b.weaponTypes:{...b.weaponTypes,...sim.knownWeaponTypes},
       characterWeaponTypes:sim.knownCharacterWeaponTypes,borrow:true,
       ...(signatureId?{fixedWeapons:{[b.carry]:signatureId}}:{}),
@@ -431,7 +538,7 @@ export async function runSearch(raw, deps={}) {
     // additive pre-score can give every candidate to Odette. Keep the normal
     // beam and run a single character-first challenger through real DPS.
     const travelerSword=!signatureId&&b.carry==='TravelerCryo'&&team.members.includes('Odette')
-      ?[...indexOwnedPhysicalItems(b.inventory.weapons,'weapon')].filter(([,w])=>w.key==='ExaiphanesBlade'&&!(b.respectLocks&&w.lock&&!samePhysicalOwner(w.location,b.carry)))
+      ?[...indexOwnedPhysicalItems(b.inventory.weapons,'weapon')].filter(([,w])=>w.key==='ExaiphanesBlade'&&!weaponDataIssue(w)&&!(b.respectLocks&&w.lock&&!samePhysicalOwner(w.location,b.carry)))
         .sort(([,a],[,z])=>(z.level??0)-(a.level??0)||(z.refinement??0)-(a.refinement??0))[0]?.[0]:null
     const travelerSwordDraft=travelerSword&&!builds.some(x=>String(x.assignments.TravelerCryo?.weaponId)===travelerSword)
       ?searchGearPrepared(gearInventory,team.members,{...options,seedLayouts:false,maxBuilds:1,teamBuilds:1,
@@ -674,7 +781,7 @@ export async function runSearch(raw, deps={}) {
     }
     // The exact audited hard-Q sources need dedicated support ER/CR/Favonius
     // candidates. These are extra native-screened drafts, no ordinary eviction.
-    if(executable&&!b.customRotation&&['Arlecchino','Zhongli','Durin'].includes(b.carry)&&typeof sim.availableRotations==='function'){
+    if(executable&&!b.customRotation&&['Arlecchino','Zhongli','Durin','Dehya'].includes(b.carry)&&typeof sim.availableRotations==='function'){
       const profiles=auditedFavoniusProfiles(team.members,sim.availableRotations(b.inventory,builds[0]?.assignments,team.members))
       for(const profile of profiles)for(const draft of proposeAuditedFavonius(gearInventory,team.members,profile,searchGearPrepared,{options})){
         if(!usesTravelerSignature(draft.assignments))continue
@@ -682,6 +789,37 @@ export async function runSearch(raw, deps={}) {
         const key=favoniusSignature(row,profile)
         if(screen.some(x=>favoniusSignature(x.row,x.p)===key))continue
         screen.push({row,p:profile,i:builds.length,j:0});++proposedTrials;++gearCount
+      }
+    }
+    // Audited exact rosters can need two distinct Favonius bows on supports.
+    // Append legal independent ER candidates; never replace an ordinary result.
+    const energySource=['Sandrone','Vesna','YumemizukiMizuki','Anastasya'].includes(b.carry)&&energyDraftSource(team.members)
+    if(executable&&!b.customRotation&&energySource&&typeof sim.availableRotations==='function'){
+      const p=sim.availableRotations(b.inventory,builds[0]?.assignments,team.members).find(r=>r.id===energySource)
+      for(const draft of proposeExactOwnedEnergy(gearInventory,team.members,p,searchGearPrepared,{options:{...options,freezable:b.freezable}})){
+        if(!usesTravelerSignature(draft.assignments))continue
+        const row={...team,assignments:draft.assignments,heuristicScore:draft.score,gearSource:draft.gearSource}
+        const key=favoniusSignature(row,p)
+        if(screen.some(x=>favoniusSignature(x.row,x.p)===key))continue
+        screen.push({row,p,i:builds.length,j:0});++proposedTrials;++gearCount
+      }
+    }
+    // Danica's released Guard profile must compete with, not replace, the
+    // existing beam. At most two legal additional drafts, matched to an
+    // authored rotation with mandatory Danica Q and fully native screened.
+    if(executable&&!b.customRotation&&options._danicaLegacyGuard&&typeof sim.availableRotations==='function'){
+      const drafts=searchGearPrepared(gearInventory,team.members,{...options,_danicaLegacyGuard:false,
+        seedLayouts:false,maxBuilds:2,teamBuilds:2}).builds
+      for(const draft of drafts){
+        if(!usesTravelerSignature(draft.assignments)||checkAssignment(draft.assignments,team.members,{allowPartial:true}).length)continue
+        const profiles=sim.availableRotations(b.inventory,draft.assignments,team.members)
+          .filter(p=>p.kind!=='generated'&&p.requiredBursts?.Danica>=1)
+        for(const p of profiles.slice(0,1)){
+          const row={...team,assignments:draft.assignments,heuristicScore:draft.score,gearSource:'danica-guard-source-profile'}
+          const key=favoniusSignature(row,p)
+          if(screen.some(x=>favoniusSignature(x.row,x.p)===key))continue
+          screen.push({row,p,i:builds.length,j:0});++proposedTrials;++gearCount
+        }
       }
     }
     // Reserve up to two independent all-team ER drafts for the exact Xiao
@@ -722,15 +860,28 @@ export async function runSearch(raw, deps={}) {
         }
       }
     }
-    // These exact Nicole/Xilonen support aliases retain the source's actual carry
+    // Verified source without Danica: screen owned Alyosha-ER candidates for
+    // either the original carry or an exact selected-support view.
+    if(executable&&!b.customRotation&&honorNoDanicaRoster(team.members)&&typeof sim.availableRotations==='function'){
+      const id='source-'+honorNoDanicaId
+      const p=sim.availableRotations(b.inventory,builds[0]?.assignments,team.members).find(r=>r.id===id||stellarSupportOrigin(r)?.sourceId===id)
+      if(p)for(const draft of proposeHonorNoDanicaEnergy(gearInventory,team.members,searchGearPrepared,{options})){
+        if(!usesTravelerSignature(draft.assignments))continue
+        const row={...team,assignments:draft.assignments,heuristicScore:draft.score,gearSource:draft.gearSource}
+        const key=favoniusSignature(row,p)
+        if(screen.some(x=>favoniusSignature(x.row,x.p)===key))continue
+        screen.push({row,p,i:builds.length,j:0});++proposedTrials;++gearCount
+      }
+    }
+    // These exact support views retain the source's actual carry
     // for owned gear drafting. Add independent screens, preserving the
     // selected support, original action order, and ordinary shortlist.
-    if(executable&&!b.customRotation&&['Nicole','Xilonen'].includes(b.carry)&&typeof sim.availableRotations==='function'){
+    if(executable&&!b.customRotation&&(['Nicole','Xilonen','Anastasya','Odette','Vodyanitsa','Valeriy','Danica','Alyosha','YaeMiko','TravelerCryo','Diona'].includes(b.carry)||stellarSupportGearSources(team.members).length>0)&&typeof sim.availableRotations==='function'){
       for(const draft of proposeSelectedSupportSourceGear(gearInventory,team.members,searchGearPrepared,{options})){
         if(!usesTravelerSignature(draft.assignments))continue
         const p=sim.availableRotations(b.inventory,draft.assignments,team.members).find(p=>p.id===draft.sourceId)
         const row={...team,assignments:draft.assignments,heuristicScore:draft.score,gearSource:draft.gearSource}
-        if(p&&!ordinary.some(x=>favoniusSignature(x.row,x.p)===favoniusSignature(row,p))){
+        if(p&&!screen.some(x=>favoniusSignature(x.row,x.p)===favoniusSignature(row,p))){
           screen.push({row,p});++proposedTrials
           if(!builds.some(x=>gearKey(x.assignments,team.members)===gearKey(draft.assignments,team.members)))++gearCount
         }
@@ -773,7 +924,7 @@ export async function runSearch(raw, deps={}) {
   const simCall=async ({row,p},iterations,rollProbe,forceAudit=false)=>{
     try {
       const result=await sim.simulateTeam({
-        inventory:b.inventory,simMemo,loadout:row.assignments,members:row.members,profileId:p.id,fixedProfile:p,rounds:b.rounds,iterations,freezable:b.freezable,targetLevel:b.targetLevel,targetResistance:b.targetResistance,
+        inventory:b.inventory,simMemo,loadout:row.assignments,members:row.members,profileId:p.id,fixedProfile:p,optimizerAppSample:!b.customRotation,rounds:b.rounds,iterations,freezable:b.freezable,targetLevel:b.targetLevel,targetResistance:b.targetResistance,
         executable,seed:fixedSeed,signal:deps.signal,resultCache:deps.simulationResultCache,
         // A source script optimized for another inventory may wait for
         // energy/cooldown that this one cannot provide. Try other evidence
@@ -1003,7 +1154,12 @@ export async function runSearch(raw, deps={}) {
       progress('rvGear',++rvDone,plans.length)
     }
   }
-  const rvCalibration=calibrated[b.objective]??{status:'unavailable',reason:!b.rvPrior?'disabled':!fixedSeed?'seed-unavailable':'reference-unavailable'}
+  // Both lanes have already been measured above. Publish each actual
+  // calibration so changing the result metric does not relabel the other lane.
+  const rvCalibrations=Object.fromEntries(['average','peak'].map(objective=>[objective,{
+    ...(calibrated[objective]??{status:'unavailable',reason:!b.rvPrior?'disabled':!fixedSeed?'seed-unavailable':'reference-unavailable'}),objective
+  }]))
+  const rvCalibration=rvCalibrations[b.objective]
   const rvMeasured=rvPool.length?await track('rvCheck',rvPool,fan,x=>simCall(x,24),{rvCheck:rvPool.length}):[]
   const supportPool=[]
   if(executable&&b.carry==='Skirk'){
@@ -1395,19 +1551,38 @@ export async function runSearch(raw, deps={}) {
     const primary=best(score),secondary=best(otherScore)
     const focus=[...new Set([...primary.values()].slice(0,CARRY_DIVERSITY_FOCUS).flatMap((r,i)=>[r,[...secondary.values()][i]]).concat([...secondary.values()].slice(0,CARRY_DIVERSITY_FOCUS)))].filter(Boolean)
     const known=new Set([...measured,...carryPool.map(x=>x.row)].filter(x=>x?.rotation).map(signature))
-    const max=b.mode==='gear'?6:12
+    // A source can intend the selected member as main even when the first
+    // measured weapons put a teammate narrowly ahead. Do not reject every
+    // weapon exploration solely because the first loadout missed that role.
+    const recoveringLead=focus.length===0
+    if(recoveringLead&&strictFinalEvidence){
+      const near=[]
+      for(const r of measured){
+        if(r.rotation?.carryRole!=='main'||r.simulation?.method!=='gcsim'||
+           !sweepEvidence(r,24,sweepContext)||role(r)!=='other')continue
+        const d=r.simulation.memberDps,ratio=d[b.carry]/Math.max(...r.members.filter(x=>x!==b.carry).map(x=>d[x]))
+        if(ratio>=.75)near.push({r,ratio})
+      }
+      near.sort((a,z)=>z.ratio-a.ratio||rawScore(z.r)-rawScore(a.r)||signature(a.r).localeCompare(signature(z.r)))
+      const rosters=new Set()
+      for(const {r} of near){
+        const k=rosterKey(r);if(rosters.has(k))continue
+        rosters.add(k);focus.push(r);if(focus.length===2)break
+      }
+    }
+    const max=recoveringLead?6:b.mode==='gear'?6:12
     let probes=0
     for(const anchor of focus){
       if(probes>=max)break
       const prior=byRoster.get(rosterKey(anchor));if(!prior)continue
       const seen=new Set(measured.filter(r=>rosterKey(r)===rosterKey(anchor)&&profileKey(r.rotation)===profileKey(anchor.rotation)&&
         r.members.slice(1).every(k=>gearKey(r.assignments,[k])===gearKey(anchor.assignments,[k]))).map(r=>gearKey(r.assignments,[b.carry])))
-      const variants=proposeCarryWeaponDiversity(gearInventory,anchor,b.carry,{options:{...prior.options,weaponTypes:sim.knownWeaponTypes,characterWeaponTypes:sim.knownCharacterWeaponTypes},seen,limit:Math.min(3,max-probes)})
+      const variants=proposeCarryWeaponDiversity(gearInventory,anchor,b.carry,{options:{...prior.options,weaponTypes:sim.knownWeaponTypes,characterWeaponTypes:sim.knownCharacterWeaponTypes},seen,limit:Math.min(3,max-probes),recoverLead:recoveringLead})
       for(const proposed of variants){
         if(!usesTravelerSignature(proposed.assignments))continue
         const row={...prior.team,assignments:proposed.assignments,heuristicScore:proposed.score,gearSource:proposed.gearSource,rotation:anchor.rotation}
         const key=signature(row);if(known.has(key)||carryPairs.has(key))continue
-        known.add(key);carryPairs.set(key,{anchor,primary:primary.get(rosterKey(row)),secondary:secondary.get(rosterKey(row))})
+        known.add(key);carryPairs.set(key,{anchor,recoveringLead,primary:primary.get(rosterKey(row)),secondary:secondary.get(rosterKey(row))})
         carryPool.push({row,p:anchor.rotation});probes++
       }
     }
@@ -1435,7 +1610,7 @@ export async function runSearch(raw, deps={}) {
     carryPairProposed=paired.length
     if(paired.length)carryMeasured.push(...await track('carryCheck',paired,fan,x=>simCall(x,24),{carryCheck:paired.length}))
   }
-  const carryFinals=[]
+  const carryFinals=[],leadRecovery=new Map()
   for(const row of carryMeasured){
     if(roleMean(row)<0||row.simulation.iterations!==24||row.simulation.seed!==fixedSeed)continue
     const pair=carryPairs.get(signature(row))
@@ -1443,9 +1618,19 @@ export async function runSearch(raw, deps={}) {
     // either metric, allowing a small screen-sampling margin. Also confirm
     // their exact reference; 24-run data never replaces a strict 96-run row.
     const within=(metric,leader)=>metric(row)>=0&&metric(leader)>=0&&metric(row)>=metric(leader)*.98
-    if(pair&&(within(score,pair.primary)||within(otherScore,pair.secondary)))carryFinals.push(row,pair.anchor)
+    if(pair?.recoveringLead){
+      if(row.simulation.method!=='gcsim'||!sweepEvidence(row,24,sweepContext))continue
+      // At most two challengers per roster (one under each objective);
+      // keep the original off-role control for its own results tab.
+      const k=rosterKey(row),group=leadRecovery.get(k)??[]
+      group.push(row);leadRecovery.set(k,group)
+    }else if(pair&&(within(score,pair.primary)||within(otherScore,pair.secondary)))carryFinals.push(row,pair.anchor)
     const rows=screenedByRoster.get(rosterKey(row))
     if(rows)rows.push(row)
+  }
+  for(const group of leadRecovery.values()){
+    const a=group.slice().sort(sortConfirmedCandidates)[0],z=group.slice().sort(sortAlternateCandidates)[0]
+    for(const row of new Set([a,z]))carryFinals.push(row,carryPairs.get(signature(row)).anchor)
   }
   const finalKeys=new Set()
   const supportErFulls=prelim.filter(r=>supportErComparisons.size&&meanScore(r)>=0&&supportErComparisons.has(signature(r)))
@@ -1457,7 +1642,13 @@ export async function runSearch(raw, deps={}) {
     if(finalKeys.has(key))return false
     finalKeys.add(key);return true
   })
-  const full=x=>simCall({row:{...x,simulation:undefined},p:x.rotation},96)
+  const full=async x=>{
+    const r=await simCall({row:{...x,simulation:undefined},p:x.rotation},96)
+    if(r.simulation?.supported&&carryPairs.get(signature(x))?.recoveringLead&&
+       (r.simulation.method!=='gcsim'||!sweepEvidence(r,96,sweepContext)))
+      return {...r,simulation:{supported:false,reason:'Нет полного подтверждения для 96 испытаний.'}}
+    return r
+  }
   const confirmed=await track('confirm',confirmationList,fan,full,{confirm:confirmationList.length})
   // Add one exact-source physical set challenger after strict confirmation.
   if(executable&&fixedSeed&&!b.customRotation){
@@ -1623,7 +1814,6 @@ export async function runSearch(raw, deps={}) {
   // screen never enters the ranking until its own 96-run native confirmation.
   const finalRotationSweep={status:'unavailable',rosters:0,loadouts:0,profiles:0,reused96:0,reused24:0,reusedFailed24:0,enumerationErrors:0,
     screened:0,screenFailed:0,confirmAttempts:0,confirmed:0,confirmFailed:0,resourceBlocked:0,lateLoadouts:0,anchors:[]}
-  const sweepContext={seed:fixedSeed,rounds:b.rounds,targetLevel:b.targetLevel,targetResistance:b.targetResistance}
   const sweepScreenHistory=[...measured,...carryMeasured]
   const sweptGear=new Set()
   async function runFinalSweep(anchors=confirmed,extraAnchors=[]){
@@ -1816,7 +2006,7 @@ export async function runSearch(raw, deps={}) {
     for(const row of others.filter(x=>sameGear(winner,x)))
       if(row.rotation.id!==winner.rotation.id&&!best.has(row.rotation.id))best.set(row.rotation.id,row)
     return [...best.values()].sort((a,b)=>Number(flinsCompareIds.includes(b.rotation.id))-Number(flinsCompareIds.includes(a.rotation.id))).slice(0,4).map(x=>({
-      label:x.rotation.label,kind:x.rotation.kind,steps:x.rotation.steps,instructions:x.rotation.instructions,
+      label:x.rotation.label,kind:x.rotation.kind,steps:x.rotation.steps,instructions:x.rotation.instructions,description:x.rotation.description,sourceAuthor:x.rotation.sourceAuthor,
       body:x.rotation.body,source:x.rotation.source,id:x.rotation.id,baseId:x.rotation.baseId,members:x.rotation.members,
       dps:x.simulation.dps,cumulativePeak:x.simulation.cumulativePeak??null,duration:x.simulation.duration,sampleBurstVariants:x.simulation.sampleBurstVariants,
       ...(role(x)==='other'?{...roleDetails(b.carry,x),memberDps:x.simulation.memberDps}:{}),
@@ -2229,6 +2419,347 @@ export async function runSearch(raw, deps={}) {
         else if(sweepEvidence(r,96,sweepContext)&&roleMean(r)>=0)secondaryMainProofs.push(r)
       }
     }
+    // Vesna's direct Stellar-Swirl hits reward her actual ATK/EM/Crit
+    // Scarlet Proof gear, not the generic Anemo/HP/DEF fallback. Keep the
+    // completed ordinary search, and challenge only its native-proven source
+    // on identical teammate gear. Both metrics must compare actual 96 trials.
+    if(!b.customRotation&&b.carry==='Vesna'){
+      const prior=[...confirmed,...secondaryConfirmed,...secondaryMainProofs,...results,...additions]
+      for(const entry of perTeam.filter(x=>x.team.members[0]==='Vesna').slice(0,4)){
+        const k=rosterKey(entry.team)
+        const anchor=prior.filter(r=>rosterKey(r)===k&&r.rotation?.id?.startsWith('source-')&&
+          r.rotation.kind!=='custom'&&sweepEvidence(r,96,sweepContext)).sort((a,b)=>rawScore(b)-rawScore(a)||meanScore(b)-meanScore(a))[0]
+        if(!anchor||!anchor.assignments||checkAssignment(anchor.assignments,anchor.members).length)continue
+        const tried=new Set([...sweepScreenHistory,...prelim,...prior].map(r=>signature(r))),asks=[]
+        for(const d of proposeVesnaStellarGear(gearInventory,anchor,searchGearPrepared,{options:entry.options})){
+          const row={...entry.team,assignments:d.assignments,heuristicScore:d.score,gearSource:d.gearSource,rotation:anchor.rotation}
+          const id=signature(row)
+          if(tried.has(id))continue
+          tried.add(id);gearCount++;asks.push(row)
+        }
+        const screens=await track('finalRotationScreen',asks,fan,r=>optional(r,r.rotation,24))
+        secondarySweep.screened+=screens.length;sweepScreenHistory.push(...screens)
+        const viable=screens.filter(r=>sweepEvidence(r,24,sweepContext)&&(roleMean(r)>=0||secondaryEvidence(r,24,sweepContext,b.carry)))
+        const exact=await track('finalRotationConfirm',viable,fan,r=>optional({...r,simulation:undefined},r.rotation,96))
+        secondarySweep.confirmAttempts+=exact.length
+        for(const r of exact){
+          if(secondaryEvidence(r,96,sweepContext,b.carry))secondaryConfirmed.push(r)
+          else if(sweepEvidence(r,96,sweepContext)&&roleMean(r)>=0)secondaryMainProofs.push(r)
+        }
+      }
+    }
+    // Valeriy's real quill shield and ATK scaling are distinct from a
+    // generic Electro personal-DPS build. Challenge the two audited Mitya
+    // sources with up to two owned alternates, preserving the already
+    // confirmed carry/other supporters and their exact rotation/96 proof.
+    if(!b.customRotation&&b.carry==='Mitya'){
+      const sourceIds=new Set(['source-mitya-gamewith-yam-val-odette','source-mitya-love-odette-valeriy-7-3'])
+      const accepted=p=>sourceIds.has(p?.id)||sourceIds.has(p?.baseId)
+      const prior=[...confirmed,...secondaryConfirmed,...secondaryMainProofs,...results,...additions]
+      for(const entry of perTeam.filter(x=>x.team.members.includes('Valeriy'))){
+        const k=rosterKey(entry.team)
+        const anchor=prior.filter(r=>rosterKey(r)===k&&accepted(r.rotation)&&sweepEvidence(r,96,sweepContext))
+          .sort((a,b)=>rawScore(b)-rawScore(a)||meanScore(b)-meanScore(a))[0]
+        if(!anchor||!anchor.assignments||checkAssignment(anchor.assignments,anchor.members).length)continue
+        const tried=new Set([...sweepScreenHistory,...prelim,...prior].map(r=>signature(r))),asks=[]
+        for(const d of proposeValeriySupportGear(gearInventory,anchor,searchGearPrepared,{options:entry.options})){
+          const row={...entry.team,assignments:d.assignments,heuristicScore:d.score,gearSource:d.gearSource,rotation:anchor.rotation}
+          const id=signature(row)
+          if(tried.has(id))continue
+          tried.add(id);gearCount++;asks.push(row)
+        }
+        const screens=await track('finalRotationScreen',asks,fan,r=>optional(r,r.rotation,24))
+        secondarySweep.screened+=screens.length;sweepScreenHistory.push(...screens)
+        const viable=screens.filter(r=>sweepEvidence(r,24,sweepContext)&&(roleMean(r)>=0||secondaryEvidence(r,24,sweepContext,b.carry)))
+        const exact=await track('finalRotationConfirm',viable,fan,r=>optional({...r,simulation:undefined},r.rotation,96))
+        secondarySweep.confirmAttempts+=exact.length
+        for(const r of exact){
+          if(secondaryEvidence(r,96,sweepContext,b.carry))secondaryConfirmed.push(r)
+          else if(sweepEvidence(r,96,sweepContext)&&roleMean(r)>=0)secondaryMainProofs.push(r)
+        }
+      }
+    }
+    // Odette's support/direct Stellar profile on the four measured
+    // sources below does not require her Q every round. Re-equip only
+    // Odette on the best strictly evidenced (including late Vesna and
+    // Valeriy) anchor; all other members, action source and proof stay.
+    if(!b.customRotation&&['Vesna','Mitya'].includes(b.carry)){
+      const sourceIds=new Set(['source-vesna-anastasya-odette-vodyanitsa-love-7-3','source-guide-low-vesna-odette-diona-faruzan',
+        'source-mitya-gamewith-yam-val-odette','source-mitya-love-odette-valeriy-7-3'])
+      const accepted=p=>sourceIds.has(p?.id)||sourceIds.has(p?.baseId)
+      const prior=[...confirmed,...secondaryConfirmed,...secondaryMainProofs,...results,...additions]
+      for(const entry of perTeam.filter(x=>x.team.members.includes('Odette'))){
+        const k=rosterKey(entry.team)
+        const anchor=prior.filter(r=>rosterKey(r)===k&&accepted(r.rotation)&&sweepEvidence(r,96,sweepContext))
+          .sort((a,b)=>rawScore(b)-rawScore(a)||meanScore(b)-meanScore(a))[0]
+        if(!anchor||!anchor.assignments||checkAssignment(anchor.assignments,anchor.members).length)continue
+        const tried=new Set([...sweepScreenHistory,...prelim,...prior].map(r=>signature(r))),asks=[]
+        for(const d of proposeOdetteStellarSupportGear(gearInventory,anchor,searchGearPrepared,{options:entry.options})){
+          const row={...entry.team,assignments:d.assignments,heuristicScore:d.score,gearSource:d.gearSource,rotation:anchor.rotation}
+          const id=signature(row)
+          if(tried.has(id))continue
+          tried.add(id);gearCount++;asks.push(row)
+        }
+        const screens=await track('finalRotationScreen',asks,fan,r=>optional(r,r.rotation,24))
+        secondarySweep.screened+=screens.length;sweepScreenHistory.push(...screens)
+        const viable=screens.filter(r=>sweepEvidence(r,24,sweepContext)&&(roleMean(r)>=0||secondaryEvidence(r,24,sweepContext,b.carry)))
+        const exact=await track('finalRotationConfirm',viable,fan,r=>optional({...r,simulation:undefined},r.rotation,96))
+        secondarySweep.confirmAttempts+=exact.length
+        for(const r of exact){
+          if(secondaryEvidence(r,96,sweepContext,b.carry))secondaryConfirmed.push(r)
+          else if(sweepEvidence(r,96,sweepContext)&&roleMean(r)>=0)secondaryMainProofs.push(r)
+        }
+      }
+    }
+    // Compare ATK/ER on real C6 Qiqi after a sourced Stellar-Conduct result
+    // has already passed full proof. Keep the original row and all three
+    // teammates' physical items; the native model, not ATK alone, chooses.
+    if(!b.customRotation&&['YumemizukiMizuki','Sandrone','Nicole','Anastasya'].includes(b.carry)&&b.inventory.characters.find(c=>c.key==='Qiqi')?.constellation===6){
+      const prior=[...confirmed,...secondaryConfirmed,...secondaryMainProofs,...results,...additions]
+      for(const entry of perTeam.filter(x=>qiqiSourceRoster(x.team.members))){
+        const k=rosterKey(entry.team),anchor=prior.filter(r=>rosterKey(r)===k&&qiqiSourceProfile(r.rotation,r.members)&&sweepEvidence(r,96,sweepContext))
+          .sort((a,b)=>rawScore(b)-rawScore(a)||meanScore(b)-meanScore(a))[0]
+        if(!anchor)continue
+        const tried=new Set([...sweepScreenHistory,...prelim,...prior].map(r=>signature(r))),asks=[]
+        for(const d of proposeQiqiConduct(gearInventory,anchor,searchGearPrepared,{options:entry.options})){
+          const r={...entry.team,assignments:d.assignments,heuristicScore:d.score,gearSource:d.gearSource,rotation:anchor.rotation},id=signature(r)
+          if(!tried.has(id)){tried.add(id);asks.push(r);gearCount++}
+        }
+        const screens=await track('finalRotationScreen',asks,fan,r=>optional(r,r.rotation,24))
+        secondarySweep.screened+=screens.length;sweepScreenHistory.push(...screens)
+        const viable=screens.filter(r=>sweepEvidence(r,24,sweepContext)&&(roleMean(r)>=0||secondaryEvidence(r,24,sweepContext,b.carry)))
+        const exact=await track('finalRotationConfirm',viable,fan,r=>optional({...r,simulation:undefined},r.rotation,96))
+        secondarySweep.confirmAttempts+=exact.length
+        for(const r of exact){
+          if(secondaryEvidence(r,96,sweepContext,b.carry))secondaryConfirmed.push(r)
+          else if(sweepEvidence(r,96,sweepContext)&&roleMean(r)>=0)secondaryMainProofs.push(r)
+        }
+      }
+    }
+    // KQM Nicole E-only Stellar-Conduct: optional ATK/ATK set comparison.
+    // Select the best already-proven source (including the C6 Qiqi lane)
+    // and keep all three teammates and all four actual weapons unchanged.
+    if(!b.customRotation&&b.carry==='Sandrone'){
+      const prior=[...confirmed,...secondaryConfirmed,...secondaryMainProofs,...results,...additions]
+      for(const entry of perTeam.filter(x=>nicoleStellarRoster(x.team.members))){
+        const k=rosterKey(entry.team),anchor=prior.filter(r=>rosterKey(r)===k&&nicoleStellarProfile(r.rotation,r.members)&&sweepEvidence(r,96,sweepContext))
+          .sort((a,b)=>rawScore(b)-rawScore(a)||meanScore(b)-meanScore(a))[0]
+        if(!anchor)continue
+        const tried=new Set([...sweepScreenHistory,...prelim,...prior].map(r=>signature(r))),asks=[]
+        for(const d of proposeNicoleStellarAtk(gearInventory,anchor,searchGearPrepared,{options:entry.options})){
+          const r={...entry.team,assignments:d.assignments,heuristicScore:d.score,gearSource:d.gearSource,rotation:anchor.rotation},id=signature(r)
+          if(!tried.has(id)){tried.add(id);asks.push(r);gearCount++}
+        }
+        const screens=await track('finalRotationScreen',asks,fan,r=>optional(r,r.rotation,24))
+        secondarySweep.screened+=screens.length;sweepScreenHistory.push(...screens)
+        const viable=screens.filter(r=>sweepEvidence(r,24,sweepContext)&&(roleMean(r)>=0||secondaryEvidence(r,24,sweepContext,b.carry)))
+        const exact=await track('finalRotationConfirm',viable,fan,r=>optional({...r,simulation:undefined},r.rotation,96))
+        secondarySweep.confirmAttempts+=exact.length
+        for(const r of exact){
+          if(secondaryEvidence(r,96,sweepContext,b.carry))secondaryConfirmed.push(r)
+          else if(sweepEvidence(r,96,sweepContext)&&roleMean(r)>=0)secondaryMainProofs.push(r)
+        }
+      }
+    }
+    // KQM Cryo-led Stellar-Conduct: Escoffier can maintain Tenacity's
+    // ATK buff. Compare her actual set on the best already-proven exact
+    // Nicole source, including the prior mixed-ATK Nicole proposal.
+    if(!b.customRotation&&['Sandrone','Anastasya'].includes(b.carry)){
+      const prior=[...confirmed,...secondaryConfirmed,...secondaryMainProofs,...results,...additions]
+      for(const entry of perTeam.filter(x=>escoStellarSupportRoster(x.team.members))){
+        const k=rosterKey(entry.team),anchor=prior.filter(r=>rosterKey(r)===k&&escoStellarSupportProfile(r.rotation,r.members)&&sweepEvidence(r,96,sweepContext))
+          .sort((a,b)=>rawScore(b)-rawScore(a)||meanScore(b)-meanScore(a))[0]
+        if(!anchor)continue
+        const tried=new Set([...sweepScreenHistory,...prelim,...prior].map(r=>signature(r))),asks=[]
+        for(const d of proposeEscoStellarSupportGear(gearInventory,anchor,searchGearPrepared,{options:entry.options})){
+          const r={...entry.team,assignments:d.assignments,heuristicScore:d.score,gearSource:d.gearSource,rotation:anchor.rotation},id=signature(r)
+          if(!tried.has(id)){tried.add(id);asks.push(r);gearCount++}
+        }
+        const screens=await track('finalRotationScreen',asks,fan,r=>optional(r,r.rotation,24))
+        secondarySweep.screened+=screens.length;sweepScreenHistory.push(...screens)
+        const viable=screens.filter(r=>sweepEvidence(r,24,sweepContext)&&(roleMean(r)>=0||secondaryEvidence(r,24,sweepContext,b.carry)))
+        const exact=await track('finalRotationConfirm',viable,fan,r=>optional({...r,simulation:undefined},r.rotation,96))
+        secondarySweep.confirmAttempts+=exact.length
+        for(const r of exact){
+          if(!preservesEscoStellarCadence(r,anchor))continue
+          if(secondaryEvidence(r,96,sweepContext,b.carry))secondaryConfirmed.push(r)
+          else if(sweepEvidence(r,96,sweepContext)&&roleMean(r)>=0)secondaryMainProofs.push(r)
+        }
+      }
+    }
+    // KQM Skill-only Stellar-Conduct Yae: an owned ATK/EM goblet and
+    // source-appropriate personal/utility set can compete with the
+    // generic Electro-DMG profile on these exact proven sources.
+    if(!b.customRotation&&['Anastasya','Sandrone','TravelerCryo'].includes(b.carry)){
+      const prior=[...confirmed,...secondaryConfirmed,...secondaryMainProofs,...results,...additions]
+      for(const entry of perTeam.filter(x=>yaeStellarSourceRoster(x.team.members)&&!honorNicoleGearRoster(x.team.members))){
+        const k=rosterKey(entry.team),anchor=prior.filter(r=>rosterKey(r)===k&&yaeStellarSourceProfile(r.rotation,r.members)&&sweepEvidence(r,96,sweepContext))
+          .sort((a,b)=>rawScore(b)-rawScore(a)||meanScore(b)-meanScore(a))[0]
+        if(!anchor)continue
+        const tried=new Set([...sweepScreenHistory,...prelim,...prior].map(r=>signature(r))),asks=[]
+        for(const d of proposeYaeStellarOwnedGear(gearInventory,anchor,searchGearPrepared,{options:entry.options})){
+          const r={...entry.team,assignments:d.assignments,heuristicScore:d.score,gearSource:d.gearSource,rotation:anchor.rotation},id=signature(r)
+          if(!tried.has(id)){tried.add(id);asks.push(r);gearCount++}
+        }
+        const screens=await track('finalRotationScreen',asks,fan,r=>optional(r,r.rotation,24))
+        secondarySweep.screened+=screens.length;sweepScreenHistory.push(...screens)
+        const viable=screens.filter(r=>sweepEvidence(r,24,sweepContext)&&(roleMean(r)>=0||secondaryEvidence(r,24,sweepContext,b.carry)))
+        const exact=await track('finalRotationConfirm',viable,fan,r=>optional({...r,simulation:undefined},r.rotation,96))
+        secondarySweep.confirmAttempts+=exact.length
+        for(const r of exact){
+          if(!preservesYaeStellarCadence(r,anchor))continue
+          if(secondaryEvidence(r,96,sweepContext,b.carry))secondaryConfirmed.push(r)
+          else if(sweepEvidence(r,96,sweepContext)&&roleMean(r)>=0)secondaryMainProofs.push(r)
+        }
+      }
+    }
+    // Nicole Honor source: the low-ER ordinary source can narrowly fail
+    // another RNG seed. Only add the complete owned ER challengers, never
+    // the intermediate offensive support drafts or an assumed Q.
+    if(!b.customRotation&&b.carry==='Anastasya'){
+      const prior=[...confirmed,...secondaryConfirmed,...secondaryMainProofs,...results,...additions]
+      for(const entry of perTeam.filter(x=>honorNicoleGearRoster(x.team.members))){
+        const k=rosterKey(entry.team),anchor=prior.filter(r=>rosterKey(r)===k&&honorNicoleGearProfile(r.rotation,r.members)&&sweepEvidence(r,96,sweepContext))
+          .sort((a,b)=>rawScore(b)-rawScore(a)||meanScore(b)-meanScore(a))[0]
+        if(!anchor)continue
+        const tried=new Set([...sweepScreenHistory,...prelim,...prior].map(r=>signature(r))),asks=[]
+        for(const d of proposeHonorNicoleGear(gearInventory,anchor,searchGearPrepared,{options:entry.options})){
+          const r={...entry.team,assignments:d.assignments,heuristicScore:d.score,gearSource:d.gearSource,rotation:anchor.rotation},id=signature(r)
+          if(!tried.has(id)){tried.add(id);asks.push(r);gearCount++}
+        }
+        const exact=await track('finalRotationConfirm',asks,fan,r=>optional(r,r.rotation,96))
+        secondarySweep.confirmAttempts+=exact.length
+        for(const r of exact){
+          if(!preservesYaeStellarCadence(r,anchor))continue
+          if(secondaryEvidence(r,96,sweepContext,b.carry))secondaryConfirmed.push(r)
+          else if(sweepEvidence(r,96,sweepContext)&&roleMean(r)>=0)secondaryMainProofs.push(r)
+        }
+      }
+    }
+    // Sandrone's exact short Stellar-Swirl source: recover the repeated
+    // paid Qs with real equipment, then compare a mixed ATK/EM set on
+    // the best source-proven party. No new action or item is generated.
+    if(!b.customRotation&&b.carry==='Sandrone'){
+      const prior=[...confirmed,...secondaryConfirmed,...secondaryMainProofs,...results,...additions]
+      for(const entry of perTeam.filter(x=>sandCmcGearRoster(x.team.members))){
+        const k=rosterKey(entry.team),anchor=prior.filter(r=>rosterKey(r)===k&&sandCmcGearProfile(r.rotation,r.members)&&sweepEvidence(r,96,sweepContext))
+          .sort((a,b)=>rawScore(b)-rawScore(a)||meanScore(b)-meanScore(a))[0]
+        if(!anchor)continue
+        const tried=new Set([...sweepScreenHistory,...prelim,...prior].map(r=>signature(r)))
+        const check=async (drafts,reference,keepCadence)=>{
+          const asks=[]
+          for(const d of drafts){
+            const r={...entry.team,assignments:d.assignments,heuristicScore:d.score,gearSource:d.gearSource,rotation:reference.rotation},id=signature(r)
+            if(!tried.has(id)){tried.add(id);asks.push(r);gearCount++}
+          }
+          const screens=await track('finalRotationScreen',asks,fan,r=>optional(r,r.rotation,24))
+          secondarySweep.screened+=screens.length;sweepScreenHistory.push(...screens)
+          const viable=screens.filter(r=>sweepEvidence(r,24,sweepContext)&&(roleMean(r)>=0||secondaryEvidence(r,24,sweepContext,b.carry)))
+          const exact=await track('finalRotationConfirm',viable,fan,r=>optional({...r,simulation:undefined},r.rotation,96))
+          secondarySweep.confirmAttempts+=exact.length
+          const qualified=[]
+          for(const r of exact){
+            if(keepCadence&&!preservesSandCmcMixedCadence(r,reference))continue
+            if(secondaryEvidence(r,96,sweepContext,b.carry)){secondaryConfirmed.push(r);qualified.push(r)}
+            else if(sweepEvidence(r,96,sweepContext)&&roleMean(r)>=0){secondaryMainProofs.push(r);qualified.push(r)}
+          }
+          return qualified
+        }
+        const energy=await check(proposeSandCmcSwirlEnergy(gearInventory,anchor,searchGearPrepared,{options:entry.options}),anchor,false)
+        const strongest=[anchor,...energy].sort((a,b)=>rawScore(b)-rawScore(a)||meanScore(b)-meanScore(a))[0]
+        await check(proposeSandCmcSwirlMixed(gearInventory,strongest,searchGearPrepared,{options:entry.options}),strongest,true)
+      }
+    }
+    // Short C2+ CMC source actually uses Yae's Q. Compare completed
+    // ATK goblet + carry ER candidates without losing paid Q cadence.
+    if(!b.customRotation&&b.carry==='TravelerCryo'){
+      const prior=[...confirmed,...secondaryConfirmed,...secondaryMainProofs,...results,...additions]
+      for(const entry of perTeam.filter(x=>cmcAlyYaeBurstGearRoster(x.team.members))){
+        const k=rosterKey(entry.team),anchor=prior.filter(r=>rosterKey(r)===k&&cmcAlyYaeBurstGearProfile(r.rotation,r.members)&&sweepEvidence(r,96,sweepContext))
+          .sort((a,b)=>rawScore(b)-rawScore(a)||meanScore(b)-meanScore(a))[0]
+        if(!anchor)continue
+        const tried=new Set([...sweepScreenHistory,...prelim,...prior].map(r=>signature(r))),asks=[]
+        for(const d of proposeCmcAlyYaeBurstGear(gearInventory,anchor,searchGearPrepared,{options:entry.options})){
+          const r={...entry.team,assignments:d.assignments,heuristicScore:d.score,gearSource:d.gearSource,rotation:anchor.rotation},id=signature(r)
+          if(!tried.has(id)){tried.add(id);asks.push(r);gearCount++}
+        }
+        const exact=await track('finalRotationConfirm',asks,fan,r=>optional(r,r.rotation,96))
+        secondarySweep.confirmAttempts+=exact.length
+        for(const r of exact){
+          if(!sameCmcAlyYaeCadence(r,anchor))continue
+          if(secondaryEvidence(r,96,sweepContext,b.carry))secondaryConfirmed.push(r)
+          else if(sweepEvidence(r,96,sweepContext)&&roleMean(r)>=0)secondaryMainProofs.push(r)
+        }
+      }
+    }
+    // The KQM C0-C1 long CMC source can need considerably more
+    // energy than its C2+ short alternative. Recover a real Favonius
+    // support layout without breaking the training signature pin.
+    if(!b.customRotation&&b.carry==='TravelerCryo'&&b.inventory.characters.find(c=>c.key==='Alyosha')?.constellation<2){
+      const entry=perTeam.find(x=>cmcAlyC0EnergyRoster(x.team.members))
+      if(entry){
+        const k=rosterKey(entry.team),prior=[...confirmed,...secondaryConfirmed,...secondaryMainProofs,...results,...additions]
+        if(!prior.some(r=>rosterKey(r)===k&&cmcAlyC0EnergyProfile(r.rotation,r.members)&&sweepEvidence(r,96,sweepContext))){
+          const tried=new Set([...sweepScreenHistory,...prelim,...prior].map(r=>signature(r))),asks=[]
+          for(const d of proposeCmcAlyC0Energy(gearInventory,entry.team.members,searchGearPrepared,{options:entry.options})){
+            if(!usesTravelerSignature(d.assignments))continue
+            const p=sim.availableRotations(b.inventory,d.assignments,entry.team.members).find(p=>cmcAlyC0EnergyProfile(p,entry.team.members))
+            if(!p)continue
+            const r={...entry.team,assignments:d.assignments,heuristicScore:d.score,gearSource:d.gearSource,rotation:p},id=signature(r)
+            if(!tried.has(id)){tried.add(id);asks.push(r);gearCount++}
+          }
+          const exact=await track('finalRotationConfirm',asks,fan,r=>optional(r,r.rotation,96))
+          secondarySweep.confirmAttempts+=exact.length
+          for(const r of exact){
+            if(secondaryEvidence(r,96,sweepContext,b.carry))secondaryConfirmed.push(r)
+            else if(sweepEvidence(r,96,sweepContext)&&roleMean(r)>=0)secondaryMainProofs.push(r)
+          }
+        }
+      }
+    }
+    // This exact extended Mitya source is recovered only after every
+    // ordinary confirmed candidate failed. Even a prior 24-trial success
+    // cannot substitute for the complete native enhanced-charge proof.
+    // An additive late lane preserves the better ordinary C6 builds.
+    if(!b.customRotation&&b.carry==='Mitya'){
+      const entry=perTeam.find(x=>mityaDionaRoster(x.team.members))
+      if(entry){
+        const k=rosterKey(entry.team),prior=[...confirmed,...secondaryConfirmed,...secondaryMainProofs,...results,...additions]
+        if(!prior.some(r=>rosterKey(r)===k&&isAdvancedMityaSource(r.rotation)&&sweepEvidence(r,96,sweepContext))){
+          const tried=new Set([...sweepScreenHistory,...prelim].map(r=>signature(r))),asks=[]
+          const add=(draft,p)=>{
+            if(!p||!usesTravelerSignature(draft.assignments))return
+            const row={...entry.team,assignments:draft.assignments,heuristicScore:draft.score,gearSource:draft.gearSource}
+            const id=signature({...row,rotation:p})
+            if(tried.has(id))return
+            tried.add(id);asks.push({row,p});gearCount++
+          }
+          for(const draft of proposeMityaDionaGear(gearInventory,entry.team.members,searchGearPrepared,{options:entry.options})){
+            const p=sim.availableRotations(b.inventory,draft.assignments,entry.team.members).find(isAdvancedMityaSource)
+            add(draft,p)
+          }
+          const screens=await track('finalRotationScreen',asks,fan,x=>optional(x.row,x.p,24))
+          secondarySweep.screened+=screens.length;sweepScreenHistory.push(...screens)
+          const viable=screens.filter(r=>sweepEvidence(r,24,sweepContext)&&(roleMean(r)>=0||secondaryEvidence(r,24,sweepContext,b.carry)))
+          const anchor=[...viable].sort((a,b)=>rawScore(b)-rawScore(a)||meanScore(b)-meanScore(a))[0]
+          if(anchor){
+            asks.length=0
+            // Up to two physically owned carry-weapon upgrades on the
+            // energy-proven support layout, not artificial weapon copies.
+            for(const d of proposeCarryWeaponDiversity(gearInventory,anchor,b.carry,{options:entry.options,limit:2}))add(d,anchor.rotation)
+            const more=await track('finalRotationScreen',asks,fan,x=>optional(x.row,x.p,24))
+            secondarySweep.screened+=more.length;sweepScreenHistory.push(...more)
+            viable.push(...more.filter(r=>sweepEvidence(r,24,sweepContext)&&(roleMean(r)>=0||secondaryEvidence(r,24,sweepContext,b.carry))))
+          }
+          const exact=await track('finalRotationConfirm',viable,fan,r=>optional({...r,simulation:undefined},r.rotation,96))
+          secondarySweep.confirmAttempts+=exact.length
+          for(const r of exact){
+            if(secondaryEvidence(r,96,sweepContext,b.carry))secondaryConfirmed.push(r)
+            else if(sweepEvidence(r,96,sweepContext)&&roleMean(r)>=0)secondaryMainProofs.push(r)
+          }
+        }
+      }
+    }
   }
   // The final sample can change the damage leader in either direction.
   // A verified primary result discovered by the secondary lane is not
@@ -2359,7 +2890,7 @@ export async function runSearch(raw, deps={}) {
       ...(ENGINE_TRAVELERS.includes(b.carry)?{travelerTraining:{constellation:6,baseTalents:[9,9,9],unlockedElements:7,
         storyRewards:['sumeru','skirk','true-moon'],signatureWeapon:travelerSignature?{key:travelerSignature[1].key,refinement:5,level:travelerSignature[1].level}:null}}:{}),searchContext:{mode:b.mode,locked:b.locked,excluded:b.excluded},deep:true,allEligibleTeams:true,finalistRuns:confirmed.length+sparseConfirmed+finalRotationSweep.confirmFailed+secondarySweep.confirmAttempts-secondaryMainPromoted,customIncluded:!!b.customRotation,customSimulated:confirmed.filter(x=>x.rotation.kind==='custom'&&score(x)>=0).length,targetMaxTeams:null,teamCandidates:roster.teams.length,teamsChecked:roster.teams.length,
       gearCandidates:gearCount+rvPool.length+supportPool.length+weaponPool.length+giftPool.length+carryPool.length+carryPairProposed+inactivePool.length+sparseScreened,
-      screened:screen.length+rvMeasured.length+supportMeasured.length+weaponMeasured.length+giftMeasured.length+carryMeasured.length+inactiveMeasured.length+sparseScreened+finalRotationSweep.screened+secondarySweep.screened,rvCalibration,
+      screened:screen.length+rvMeasured.length+supportMeasured.length+weaponMeasured.length+giftMeasured.length+carryMeasured.length+inactiveMeasured.length+sparseScreened+finalRotationSweep.screened+secondarySweep.screened,rvCalibration,rvCalibrations,
       finalRotationSweep,otherCarrySweep:secondarySweep,roleTabsVersion:1,
       carryDiversityRosters:new Set(carryPool.filter(x=>x.row.gearSource==='carry-diversity').map(x=>rosterKey(x.row))).size,carryDiversityProposed:carryPool.filter(x=>x.row.gearSource==='carry-diversity').length,
       carryDiversityScreened:carryMeasured.filter(x=>x.gearSource==='carry-diversity').length,carryDiversityConfirmed:confirmed.filter(x=>x.gearSource==='carry-diversity'&&roleMean(x)>=0).length,
@@ -2453,7 +2984,7 @@ export function makeServer(options={}) {
         const modules=options.modules??await loadModules()
         const engineCarries=executable&&await modules.sim?.matchesEngineCatalog?.(executable)?ENGINE_CARRIES:[]
         const nativeRoundProof=await nativeRoundProofAvailable(modules.sim,executable)
-        return json(res,200,{available:true,simulationAvailable:!!executable,nativeRoundProof,detailDashboard:1,equippedComparison:true,peakObjective:true,customRotation:true,jobProgress:true,projectHistory:true,allEligibleTeams:true,characterOnlyExclusions:true,supportWeaponNeighbors:true,contextualSupportSets:true,artifactLevelFilter:true,mainDpsRequired:true,otherCarryResults:true,build:TEAM_OPTIMIZER_BUILD,historyRevision:cacheRevision,fullFrontend:!!frontend,
+        return json(res,200,{available:true,simulationAvailable:!!executable,nativeRoundProof,artifactReroll:nativeRoundProof&&!!await modules.sim?.supportsSeed?.(executable),detailDashboard:1,guideGearOptions:conductChoices,equippedComparison:true,peakObjective:true,customRotation:true,jobProgress:true,projectHistory:true,allEligibleTeams:true,characterOnlyExclusions:true,supportWeaponNeighbors:true,contextualSupportSets:true,artifactLevelFilter:true,mainDpsRequired:true,otherCarryResults:true,build:TEAM_OPTIMIZER_BUILD,historyRevision:cacheRevision,fullFrontend:!!frontend,
           rvDpsCarries:engineCarries.length?engineCarries:RV_PROBE_CARRIES,supportedCarries:modules.teams.supportedCarries,conditionalCarryOptions:modules.teams.conditionalCarryOptions??{},
           engineCarries,engineActors:engineCarries.length?ENGINE_ACTORS:{},travelerForms:ENGINE_TRAVELERS})
       }
@@ -2490,9 +3021,11 @@ export function makeServer(options={}) {
         return json(res,200,await projectHistory.put(scope,payload,{mode}))
       }
       const searchRoute=url.pathname==='/api/team-optimizer/search'
+      const sourceGearRoute=url.pathname==='/api/team-optimizer/guide-gear'
       const replayRoute=url.pathname==='/api/team-optimizer/replay'
+      const rerollRoute=url.pathname==='/api/team-optimizer/artifact-reroll'
       const jobRoute=url.pathname==='/api/team-optimizer/jobs'
-      if((searchRoute||replayRoute||jobRoute)&&req.method==='POST'){
+      if((searchRoute||replayRoute||sourceGearRoute||rerollRoute||jobRoute)&&req.method==='POST'){
         if(!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type']??'')) throw fail('Запрос должен быть в JSON.',415)
         if(active>=requestsMax) throw fail('Подожди завершения запущенного поиска.',429)
         if(!jobRoute)active++
@@ -2514,12 +3047,18 @@ export function makeServer(options={}) {
           }
           const controller=new AbortController()
           res.once('close',()=>{if(!res.writableFinished)controller.abort()})
-          const result=await (replayRoute?runRotationReplay:runSearch)(payload,{...options,executable,simulationResultCache,signal:controller.signal})
+          const result=await (sourceGearRoute?runSourceGear:replayRoute?runRotationReplay:rerollRoute?runArtifactReroll:runSearch)(payload,{...options,executable,simulationResultCache,signal:controller.signal,exclusiveNativeReplay:replayRoute&&requestsMax===1})
           return json(res,200,result)
         }finally{if(!jobRoute)active--}
       }
       if(!['GET','HEAD'].includes(req.method)) throw fail('Метод не поддерживается.',405)
       if(url.pathname==='/'&&!frontend){res.writeHead(302,{Location:'/team-optimizer/'});return res.end()}
+      // Relative UI resources resolve against a directory URL. Serving the
+      // same HTML without the trailing slash sent icons.js, app.js, CSS and
+      // media requests to the unrelated root (or the optional classic UI).
+      if(url.pathname==='/team-optimizer'){
+        res.writeHead(302,{Location:'/team-optimizer/'+url.search,'Cache-Control':'no-cache'});return res.end()
+      }
       const teamRoute=url.pathname==='/team-optimizer'||url.pathname.startsWith('/team-optimizer/')
       const dir=teamRoute?resolve(staticRoot,'team-optimizer'):frontend
       const relative=teamRoute?decodeURIComponent(url.pathname.slice('/team-optimizer'.length)):decodeURIComponent(url.pathname)

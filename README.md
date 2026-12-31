@@ -4,9 +4,11 @@
 
 Independent, unofficial project based in part on [Genshin Optimizer](https://github.com/frzyc/genshin-optimizer), using a modified gcsim engine for team DPS simulation. Compare teams, equipment and rotations using your own inventory. All calculations run locally without signing in to the game.
 
+The artifact-reroll panel compares the existing artifact with simulated reroll outcomes for team or personal DPS; it does not edit your inventory.
+
 ## Quick start (Windows x64)
 
-1. Download **Genshin-Team-Optimizer-Windows-x64-Portable-v0.1.8-beta.zip** from the [Releases page](https://github.com/frog11t/genshin-team-optimizer/releases). Choose the portable ZIP, not the automatically generated Source code ZIP.
+1. Download **Genshin-Team-Optimizer-Windows-x64-Portable-v0.1.9-beta.zip** from the [Releases page](https://github.com/frog11t/genshin-team-optimizer/releases). Choose the portable ZIP, not the automatically generated Source code ZIP.
 2. Extract the entire archive and double-click **Start-Team-Optimizer.bat**. Keep the window open. No installation of Node.js, Git or Go is needed. The new portable ZIP omits original game artwork; labels and placeholders appear instead.
 3. Add one or more GOOD/JSON inventory files with characters, weapons and artifacts. Use the inventory selector to switch between saved accounts, then choose your main damage dealer and optimize.
 
@@ -14,9 +16,9 @@ A separate conditional results section may show a source rotation whose support 
 
 If the browser does not open, visit http://127.0.0.1:8791/team-optimizer/. To stop, press Ctrl+C in the launcher.
 
-## Update from v0.1.7-beta
+## Update from v0.1.8-beta
 
-Close the optimizer and back up the existing installation. Extract **Genshin-Team-Optimizer-Windows-x64-Update-v0.1.7-to-v0.1.8-beta.zip** over its root folder and confirm file replacement. Do not remove `optimizer-history/` or `team-optimizer/media/`; this update contains no raw game artwork and leaves any existing local images and history intact. Reopen using the same launcher and browser profile.
+Close the optimizer and back up the existing installation. Extract **Genshin-Team-Optimizer-Windows-x64-Update-v0.1.8-to-v0.1.9-beta.zip** over its root folder and confirm file replacement. Do not remove `optimizer-history/` or `team-optimizer/media/`; this update contains no raw game artwork and leaves any existing local images and history intact. Reopen using the same launcher and browser profile.
 
 ## Compare two inventories
 1. Import up to 12 inventory files and select profile A. Choose a character, team settings and click **Add calculation A** (Добавить расчёт A).

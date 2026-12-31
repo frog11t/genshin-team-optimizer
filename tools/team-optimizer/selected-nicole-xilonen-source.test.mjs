@@ -5,8 +5,10 @@ import {automaticCarries,sourcedRosters,builtinRotations,getCarryCapability} fro
 import {availableRotations} from '../../libs/gi/team-optimizer-core/sim-adapter.mjs'
 const expected={Nicole:['guide-varka-venti-nicole-bennett','guide-varka-prune-nicole-bennett'],Xilonen:['69MChrBgdDz8','KLFtfPP6WLWB']}
 for(const [carry,ids] of Object.entries(expected))test(carry+' selected exposes two existing rosters without changing authored behavior',()=>{
- assert.ok(automaticCarries.includes(carry));assert.equal(sourcedRosters(carry).length,2)
- const entries=sourceRows.filter(r=>r.carry===carry);assert.equal(entries.length,2)
+ assert.ok(automaticCarries.includes(carry))
+ // Preserve both original legacy aliases. The new bounded Nicole roster
+ // belongs to a different verified source family and must not erase these.
+ const entries=sourceRows.filter(r=>r.carry===carry&&r.id.startsWith(carry.toLowerCase()+'-selected-'));assert.equal(entries.length,2)
  for(const id of ids){
   const base=sourceRows.find(r=>r.id===id&&r.carry!==carry&&r.members.includes(carry))
   const row=entries.find(r=>r.id===carry.toLowerCase()+'-selected-'+id)
@@ -19,6 +21,7 @@ for(const [carry,ids] of Object.entries(expected))test(carry+' selected exposes 
   assert.ok(p);assert.equal(p.body,base.body);assert.equal(p.carryRole,'driver')
   assert.ok(availableRotations(inv,null,row.members).some(q=>q.id===p.id))
   assert.equal(getCarryCapability(carry,inv).role,'driver')
+  assert.ok(sourcedRosters(carry,inv.characters).some(r=>r.members.every(k=>row.members.includes(k))))
  }
 })
 

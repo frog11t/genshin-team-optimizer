@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.1.9-beta
+- Added universal artifact reroll analysis with sampled outcomes for team or personal DPS, retaining the original artifact and inventory.
+- Added source-backed team rotations and fixed combat buffs, skill timing, energy, and equipment/team selection bugs.
+- Validated against the paired simulator; still an experimental estimate rather than a live-game measurement.
+
 ## v0.1.8-beta
 - Faster parallel simulation, gear selection, and conditional rotation checks with adaptive worker limits and bounded repeat-calculation caching.
 - Fixed additional inventory import, equipment selection, history, UI and native combat calculation bugs.

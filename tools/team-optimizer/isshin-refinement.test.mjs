@@ -4,7 +4,7 @@ import {weaponDataIssue,isPlayStationExclusiveWeapon} from '../../libs/gi/team-o
 import {buildSimConfig} from '../../libs/gi/team-optimizer-core/sim-adapter.mjs'
 const members=['KaedeharaKazuha','Bennett','Fischl','Jean']
 const inventory={characters:members.map(key=>({key,level:90,ascension:6,constellation:0,talent:{auto:9,skill:9,burst:9}})),
- weapons:['KagotsurubeIsshin','FavoniusSword','FavoniusWarbow','DullBlade'].map((key,i)=>({key,id:'w'+i,refinement:i===1||i===2?5:1,level:90,ascension:6})),artifacts:[]}
+ weapons:['KagotsurubeIsshin','FavoniusSword','FavoniusWarbow','IronSting'].map((key,i)=>({key,id:'w'+i,refinement:i===1||i===2?5:1,level:90,ascension:6})),artifacts:[]}
 const loadout=Object.fromEntries(members.map((k,i)=>[k,{weaponId:'w'+i,artifactIds:[null,null,null,null,null]}]))
 const profile={id:'fixture',kind:'custom',members,active:'kaedeharakazuha',body:'kaedeharakazuha attack; bennett attack; fischl attack; jean attack; wait(60);'}
 const build=()=>buildSimConfig({inventory,loadout,members,fixedProfile:profile,iterations:96,rounds:2})

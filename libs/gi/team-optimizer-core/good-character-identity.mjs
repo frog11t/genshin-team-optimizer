@@ -17,13 +17,28 @@ function sameGameInput(a,b){
 // GOOD level and ascension describe a legal interval, including the exact
 // pre/post-ascension boundary and the special level 95/100 unlocks.
 const levelCaps=[20,40,50,60,70,80,90]
+// Limits for base talents entered in GOOD, without C3/C5 or teammate bonuses.
+// Ascension unlocks (not level alone) distinguish e.g. level 80/80 from 80/90.
+const baseTalentCaps=[1,1,2,4,6,8,10]
+export function baseTalentAscensionIssue(row){
+ const max=baseTalentCaps[row.ascension]
+ if(!Number.isInteger(max))return null  // handled by characterLevelIssue
+ for(const k of talentFields)if(row.talent?.[k]>max)
+   return 'Базовый талант выше доступного: '+row.key+' '+k+' ('+row.talent[k]+'); максимум '+max+' при фазе возвышения '+row.ascension+'.'
+ return null
+}
+// Masterless Stella Fortuna raises both the level and the cap in a single step.
+// https://genshin.hoyoverse.com/en/news/detail/159349
+export function post90LevelIssue(key,level){
+ return level>90&&level!==95&&level!==100?'После 90-го уровня персонажу доступны только 95-й и 100-й: '+key+' ('+level+').':null
+}
 export function characterLevelIssue(row) {
  const {key,level,ascension}=row
  if(!Number.isInteger(level)||level<1||level>100)return 'Некорректное поле: '+key+' level'
  if(!Number.isInteger(ascension)||ascension<0||ascension>6)return 'Некорректное поле: '+key+' ascension'
  if(ascension>0&&level<levelCaps[ascension-1])return 'Уровень ниже заявленной фазы возвышения: '+key
  if(ascension!==6&&level>levelCaps[ascension])return 'Уровень выше заявленной фазы возвышения: '+key
- return null
+ return post90LevelIssue(key,level)
 }
 // A character with an impossible constellation or missing/invalid base talents
 // cannot enter any native simulation. Reject it before a job starts, instead
@@ -37,7 +52,7 @@ export function characterInputIssue(row){
    const v=row.talent?.[k]
    if(!Number.isInteger(v)||v<1||v>10)return 'Некорректный базовый талант: '+row.key+' '+k+' (1–10).'
  }
- return null
+ return baseTalentAscensionIssue(row)
 }
 export function indexGoodCharacters(rows){
  if(!Array.isArray(rows))throw Error('Нет списка персонажей в экспорте GOOD.')

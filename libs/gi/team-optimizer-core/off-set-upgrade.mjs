@@ -1,12 +1,10 @@
 import {samePhysicalOwner,isTravelerOwner} from './physical-item-owner.mjs'
 // Display-only inventory advice. Nothing is upgraded, assigned, or simulated here.
 import {indexOwnedPhysicalItems} from './physical-inventory-index.mjs'
-import {artifactDataIssue} from './gear-inventory-validation.mjs'
+import {artifactDataIssue,maxArtifactLevel as caps} from './gear-inventory-validation.mjs'
 import {knownSetKeys} from './gear-catalog-data.mjs'
 import {EQUIPPED_SLOTS} from './equipped-baseline.mjs'
 import {mainArtifactSubstatWeights} from './gear-search.mjs'
-
-const caps=[0,4,8,12,16,20]
 
 // These four circlets have real one-piece set bonuses (KQM Artifacts Guide).
 // Preserve them independently of the current DPS model's 2pc/4pc set output.

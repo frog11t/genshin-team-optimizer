@@ -35,7 +35,9 @@ test('Dec 26 late QA rows preserve source, actor, behavior, roster and burst-gat
   for(const rounds of [2,4,6]){
    const cfg=buildSimConfig({inventory,loadout,members:row.members,fixedProfile:p,rounds,iterations:1})
    assert.ok(cfg.supported,row.id+': '+cfg.reason)
-   assert.deepEqual(cfg.requiredBursts,p.requiredBursts)
+   const expectedBursts={...p.requiredBursts}
+   if(['qa26-varka-odette-cryo-venti','qa26-varka-odette-prune-cryo'].includes(row.id))expectedBursts.TravelerCryo=(rounds-1)/rounds
+   assert.deepEqual(cfg.requiredBursts,expectedBursts)
    assert.equal(cfg.engineNames.length,4)
    assert.match(cfg.config,/go-team-round-end:/)
   }

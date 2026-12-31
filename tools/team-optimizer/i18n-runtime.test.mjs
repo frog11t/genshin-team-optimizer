@@ -109,6 +109,8 @@ test('full release dictionaries translate dynamic labels, game names, chart keys
   'Оружие: Меч Фавония R5 · ур. 90','Средний 123 456 DPS','Составов в поиске: 4 · подтверждено: 2',
   'Ротация: Моя ротация','Ротация: Ротация KQM Sim DB · сообщество KQM','Ротация KQM Sim DB · сообщество KQM','Сравнение не завершено, отряд A: Некорректный исходный сценарий.',
   'Отряд A (1 из 2): Подготовка','Лунный заряд','lunar_charged',
+  'Параметры формы изменились. Выбери гайд заново.',
+  'Исходная ротация не подтверждена для этих условий.','Старый движок: все круги 96 прогонов не подтверждены.',
   ': Некорректное поле: Bennett constellation (C0–C6).',
   ': Некорректный базовый талант: Bennett skill (1–10).; ',
   ': Повторная запись персонажа с разными параметрами: Bennett.',
@@ -177,4 +179,122 @@ test('Neuvillette Prune particle recovery source adaptation is fully localized',
    assert.doesNotMatch(h.api.toEnglish(text),/[А-Яа-яЁё]/,text+' -> '+h.api.toEnglish(text))
  assert.equal(h.api.toEnglish('Нёвиллет: Пруна собирает частицы перед Q'),'Neuvillette: Prune catches particles before Q')
  assert.equal(h.api.toEnglish('E, Q если готова, N2'),'E, Q when ready, N2')
+})
+
+test('all current Stellar source views render the source-only assumptions and action sequence in English',async()=>{
+ const {mityaLoveRows}=await import('../../libs/gi/team-optimizer-core/sourced-mitya-love.mjs')
+ const {vesnaLoveRow}=await import('../../libs/gi/team-optimizer-core/sourced-vesna-love.mjs')
+ const {stellarSupportViews}=await import('../../libs/gi/team-optimizer-core/sourced-stellar-support-views.mjs')
+ const sources=await Promise.all(['i18n-static.js','i18n-app-controls.js','i18n-app-results.js','i18n-game.js','i18n-dashboard.js','i18n-backend.js'].map(file=>readFile(new URL('../../team-optimizer/'+file,import.meta.url),'utf8')))
+ const h=makeHarness({dicts:[],dictionarySources:sources,saved:'en'})
+ for(const r of [...mityaLoveRows,vesnaLoveRow,...stellarSupportViews])for(const x of [r.title,r.author,r.description,...r.moves.map(x=>x[1])])assert.doesNotMatch(h.api.toEnglish(x),/[А-Яа-яЁё]/u,r.id+': '+x)
+ assert.match(h.api.toEnglish(mityaLoveRows[0].description),/artificial 100% CRIT Rate buff/)
+ assert.match(h.api.toEnglish(mityaLoveRows[1].description),/permanent Cryo aura/)
+})
+
+test('source rotation quest assumptions translate current descriptions and preserve historical text',async()=>{
+ const filenames=['i18n-static.js','i18n-app-controls.js','i18n-app-results.js','i18n-game.js','i18n-dashboard.js','i18n-backend.js']
+ const dictionarySources=await Promise.all(filenames.map(file=>readFile(new URL('../../team-optimizer/'+file,import.meta.url),'utf8')))
+ const h=makeHarness({dicts:[],dictionarySources,saved:'en'})
+ const samples=["KQM: Звёздное рассеивание и сверхпроводимость, Яэ даёт внеполевой урон. Ульта Ци Ци рекомендована при C6; бонусы и DPS рассчитываются по фактической экипировке. Длительность парения и отложенного вихря учтена в расчёте, кадры не измерялись в игре.", "KQM: Звёздное рассеивание и сверхпроводимость, Яэ даёт внеполевой урон. Ульта Ци Ци рекомендована при C6; бонусы и DPS рассчитываются по фактической экипировке. Длительность парения и отложенного вихря учтена в расчёте, кадры не измерялись в игре. Расчёт предполагает завершённые задания Witch’s Revelation у Мидзуки, Ци Ци и Яэ Мико; GOOD не содержит состояние этих заданий.", "KQM: Звёздное рассеивание и сверхпроводимость, Яэ даёт внеполевой урон. Ульта Ци Ци рекомендована при C6; бонусы и DPS рассчитываются по фактической экипировке. Длительность парения и отложенного вихря учтена в расчёте, кадры не измерялись в игре. Расчёт предполагает завершённые задания Witch’s Revelation у Мидзуки, Ци Ци и Яэ Мико; GOOD не содержит состояние этих заданий. Для непрерывного урона на коротком цикле Q Ци Ци используется только если готова.", "Три короткие заряженные Сандроне, каждая завершена после третьего луча и E. Порядок поддержки по KQM; Q Николь не требуется. Короткие серии выполняются и на более высоких созвездиях, но могут быть не оптимальны. Полные серии и оплаченные Q подтверждаются нативно; кадры оценочные.", "Три короткие заряженные Сандроне, каждая завершена после третьего луча и E. Порядок поддержки по KQM; Q Николь не требуется. Короткие серии выполняются и на более высоких созвездиях, но могут быть не оптимальны. Полные серии и оплаченные Q подтверждаются нативно; кадры оценочные. Расчёт предполагает завершённые задания Witch’s Revelation у Ци Ци и Яэ Мико; GOOD не содержит состояние этих заданий.", "Три короткие заряженные Сандроне, каждая завершена после третьего луча и E. Порядок поддержки по KQM; Q Николь не требуется. Короткие серии выполняются и на более высоких созвездиях, но могут быть не оптимальны. Полные серии и оплаченные Q подтверждаются нативно; кадры оценочные. Расчёт предполагает завершённые задания Witch’s Revelation у Ци Ци и Яэ Мико; GOOD не содержит состояние этих заданий. Обе Q обязательны каждый круг; учитываются энергия и ожидание.", "Две полные серии по три луча Сандроне, Q между ними и повторная Сахароза для Звёздного рассеивания. Ци Ци использует только E. Эта версия подтверждена с Сахарозой C1+; на C0 протестированному инвентарю не хватало энергии для её Q. Расчёт предполагает завершённое задание Witch’s Revelation у Ци Ци; GOOD не содержит состояние этого задания."]
+ for(const value of samples){
+  const translated=h.api.toEnglish(value)
+  assert.doesNotMatch(translated,/[А-Яа-яЁё]/,value+' -> '+translated)
+  if(value.includes('Witch’s Revelation'))assert.match(translated,/assumes.*Witch’s Revelation.*GOOD.*completion state/)
+ }
+ h.api.toggle('ru')
+ for(const value of samples)assert.equal(h.api.t(value),value)
+})
+
+test('exact guide picker progress, proof counts, timing and peak stay fully English',async()=>{
+ const h=makeHarness({dicts:[],dictionarySources:await Promise.all(['i18n-static.js','i18n-app-controls.js','i18n-app-results.js','i18n-game.js','i18n-dashboard.js','i18n-backend.js'].map(file=>readFile(new URL('../../team-optimizer/'+file,import.meta.url),'utf8'))),saved:'en'})
+ for(const t of ['Остановить проверку','Проверка остановлена.','Подтверждено комплектов: 8 / 12. Это отдельная проверка, не замена лидера.','Средний DPS: 100 200 · 76,8 с · 4 кр. · пик: 110 000','Средний DPS: 100 200 · 76,8 с · 4 кр.'])assert.doesNotMatch(h.api.toEnglish(t),/[А-Яа-яЁё]/u,t)
+})
+
+test('KQM Sandrone/Escoffier/Nicole dynamic source descriptions and labels localize without altering the original',async()=>{
+ const filenames=['i18n-static.js','i18n-app-controls.js','i18n-app-results.js','i18n-game.js','i18n-dashboard.js','i18n-backend.js']
+ const dictionarySources=await Promise.all(filenames.map(file=>readFile(new URL('../../team-optimizer/'+file,import.meta.url),'utf8')))
+ const h=makeHarness({dicts:[],dictionarySources,saved:'en'})
+ const {sandEscoNicoleRows}=await import('../../libs/gi/team-optimizer-core/sourced-sandrone-esco-nicole.mjs')
+ for(const row of sandEscoNicoleRows){
+  for(const value of [row.title,row.description,...row.moves.map(x=>x[1])])assert.doesNotMatch(h.api.toEnglish(value),/[А-Яа-яЁё]/,value+' -> '+h.api.toEnglish(value))
+  assert.match(h.api.toEnglish(row.description),/Witch’s Revelation.*GOOD/)
+ }
+ h.api.toggle('ru')
+ for(const row of sandEscoNicoleRows)assert.equal(h.api.t(row.description),row.description)
+})
+
+test('CMC Escoffier source caveats, actual C2 requirement and Traveler training localize',async()=>{
+ const filenames=['i18n-static.js','i18n-app-controls.js','i18n-app-results.js','i18n-game.js','i18n-dashboard.js','i18n-backend.js']
+ const dictionarySources=await Promise.all(filenames.map(file=>readFile(new URL('../../team-optimizer/'+file,import.meta.url),'utf8')))
+ const h=makeHarness({dicts:[],dictionarySources,saved:'en'})
+ const {cmcEscoAlyoshaRows}=await import('../../libs/gi/team-optimizer-core/sourced-cmc-esco-alyosha.mjs')
+ for(const row of cmcEscoAlyoshaRows){
+  for(const value of [row.title,row.description,...row.moves.map(x=>x[1])])assert.doesNotMatch(h.api.toEnglish(value),/[А-Яа-яЁё]/,value+' -> '+h.api.toEnglish(value))
+  assert.match(h.api.toEnglish(row.description),/C2\+.*Diagnostics use the actual constellation.*training mode/)
+ }
+ h.api.toggle('ru');for(const row of cmcEscoAlyoshaRows)assert.equal(h.api.t(row.description),row.description)
+})
+
+test('the exact held-Diona guide labels, optional-Q steps and quest assumptions fully localize',async()=>{
+ const {getConductProfile,dionaExactGuideId}=await import('../../libs/gi/team-optimizer-core/sandrone-conduct-picker.mjs'),m=['Sandrone','YaeMiko','Odette','Diona'],p=getConductProfile(dionaExactGuideId,m,{characters:[{key:'Diona',constellation:6}]});assert.ok(p)
+ const dictionarySources=await Promise.all(['i18n-static.js','i18n-app-controls.js','i18n-app-results.js','i18n-game.js','i18n-dashboard.js','i18n-backend.js'].map(file=>readFile(new URL('../../team-optimizer/'+file,import.meta.url),'utf8'))),h=makeHarness({dicts:[],dictionarySources,saved:'en'})
+ for(const t of ['KQM: удержание E Дионы','Для этого гайда требуется Диона C6.',p.label,p.sourceAuthor,p.description,...p.steps.map(s=>s.actions)])assert.doesNotMatch(h.api.toEnglish(t),/[А-Яа-яЁё]/u,t)
+ assert.match(h.api.toEnglish(p.description),/assumes.*Witch’s Revelation.*GOOD.*completion state/)
+})
+
+test('Mizuki/Tsaritsa/Qiqi/Traveler source quest and training caveats are localized',async()=>{
+ const filenames=['i18n-static.js','i18n-app-controls.js','i18n-app-results.js','i18n-game.js','i18n-dashboard.js','i18n-backend.js']
+ const dictionarySources=await Promise.all(filenames.map(file=>readFile(new URL('../../team-optimizer/'+file,import.meta.url),'utf8')))
+ const h=makeHarness({dicts:[],dictionarySources,saved:'en'})
+ const {mzQueenQiCmcRows}=await import('../../libs/gi/team-optimizer-core/sourced-mizuki-queen-qiqi-cmc.mjs')
+ for(const row of mzQueenQiCmcRows){
+  for(const value of [row.title,row.description,...row.moves.map(x=>x[1])])assert.doesNotMatch(h.api.toEnglish(value),/[А-Яа-яЁё]/,value+' -> '+h.api.toEnglish(value))
+  assert.match(h.api.toEnglish(row.description),/Witch’s Revelation.*GOOD.*training assumptions/)
+ }
+ h.api.toggle('ru');for(const row of mzQueenQiCmcRows)assert.equal(h.api.t(row.description),row.description)
+})
+
+test('Tsaritsa/Yae/Odette/Qiqi source, actions and quest caveat localize',async()=>{
+ const filenames=['i18n-static.js','i18n-app-controls.js','i18n-app-results.js','i18n-game.js','i18n-dashboard.js','i18n-backend.js']
+ const dictionarySources=await Promise.all(filenames.map(file=>readFile(new URL('../../team-optimizer/'+file,import.meta.url),'utf8')))
+ const h=makeHarness({dicts:[],dictionarySources,saved:'en'})
+ const {honorQiqiRows}=await import('../../libs/gi/team-optimizer-core/sourced-anastasya-qiqi-honor.mjs')
+ for(const r of honorQiqiRows){
+  for(const value of [r.title,r.description,...r.moves.map(x=>x[1])])assert.doesNotMatch(h.api.toEnglish(value),/[А-Яа-яЁё]/,value+' -> '+h.api.toEnglish(value))
+  assert.match(h.api.toEnglish(r.description),/Witch’s Revelation.*GOOD/)
+ }
+ h.api.toggle('ru');for(const r of honorQiqiRows)assert.equal(h.api.t(r.description),r.description)
+})
+
+test('Tsaritsa/Yae/Odette/Diona source, actions and quest caveat localize',async()=>{
+ const filenames=['i18n-static.js','i18n-app-controls.js','i18n-app-results.js','i18n-game.js','i18n-dashboard.js','i18n-backend.js']
+ const dictionarySources=await Promise.all(filenames.map(file=>readFile(new URL('../../team-optimizer/'+file,import.meta.url),'utf8')))
+ const h=makeHarness({dicts:[],dictionarySources,saved:'en'})
+ const {honorDionaRows}=await import('../../libs/gi/team-optimizer-core/sourced-anastasya-diona-honor.mjs')
+ for(const r of honorDionaRows){
+  for(const value of [r.title,r.description,...r.moves.map(x=>x[1])])assert.doesNotMatch(h.api.toEnglish(value),/[А-Яа-яЁё]/,value+' -> '+h.api.toEnglish(value))
+  assert.match(h.api.toEnglish(r.description),/Witch’s Revelation.*GOOD/)
+ }
+ h.api.toggle('ru');for(const r of honorDionaRows)assert.equal(h.api.t(r.description),r.description)
+})
+
+test('Tsaritsa/Yae/Odette/Nicole and Escoffier source options localize',async()=>{
+ const filenames=['i18n-static.js','i18n-app-controls.js','i18n-app-results.js','i18n-game.js','i18n-dashboard.js','i18n-backend.js']
+ const dictionarySources=await Promise.all(filenames.map(file=>readFile(new URL('../../team-optimizer/'+file,import.meta.url),'utf8')))
+ const h=makeHarness({dicts:[],dictionarySources,saved:'en'})
+ const {honorFlexRows}=await import('../../libs/gi/team-optimizer-core/sourced-anastasya-honor-flex.mjs')
+ for(const r of honorFlexRows){
+  for(const value of [r.title,r.description,...r.moves.map(x=>x[1])])assert.doesNotMatch(h.api.toEnglish(value),/[А-Яа-яЁё]/,value+' -> '+h.api.toEnglish(value))
+  assert.match(h.api.toEnglish(r.description),/Witch’s Revelation.*GOOD/)
+ }
+ h.api.toggle('ru');for(const r of honorFlexRows)assert.equal(h.api.t(r.description),r.description)
+})
+
+test('new exact Qiqi/Diona guide discloses E-only Qiqi and actual C6/quest prerequisite in English',async()=>{
+ const {getConductProfile,qiqiDionaExactGuideId,conductChoices}=await import('../../libs/gi/team-optimizer-core/sandrone-conduct-picker.mjs')
+ const choice=conductChoices.find(c=>c.id===qiqiDionaExactGuideId),p=getConductProfile(choice.id,choice.members,{characters:[{key:'Diona',constellation:6}]});assert.ok(p)
+ const dictionaries=await Promise.all(['i18n-static.js','i18n-app-controls.js','i18n-app-results.js','i18n-game.js','i18n-dashboard.js','i18n-backend.js'].map(f=>readFile(new URL('../../team-optimizer/'+f,import.meta.url),'utf8'))),h=makeHarness({dicts:[],dictionarySources:dictionaries,saved:'en'})
+ for(const value of [choice.label,p.label,p.sourceAuthor,p.description,...p.steps.map(s=>s.actions)])assert.doesNotMatch(h.api.toEnglish(value),/[А-Яа-яЁё]/u,value)
+ assert.match(h.api.toEnglish(p.description),/Qiqi uses E only.*unused Q.*no extra buffs.*C6 Diona.*Witch’s Revelation/)
 })

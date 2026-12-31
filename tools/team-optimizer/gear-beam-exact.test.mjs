@@ -22,15 +22,21 @@ const variants=[defaults,{...defaults,respectLocks:true},{...defaults,allowBorro
  {...defaults,profiles:{Navia:{weights:{enerRech_:Infinity}}}},{...defaults,profiles:{Navia:{weights:{enerRech_:NaN}}}}
 ]
 test('deferred beam materialization retains legacy exact candidate order, stats and physical IDs',()=>{
-const expected=['d9d971723c50805420e41f643b8ef5e836e1343a0e8a6b2b8969a112d8dfd8ba','a42aa4afce947b3b31ab7e07cf59c580c624a3f6820256336b7d6e13771d7c57','bbeae7424037ba43b29a0ff977944ac9cc031b7243c47acbe1ec6c5367f2801f','d72379563fe882c5a622b7882c03acacbd10301d7942a943a6764c5819e76641']
+// All ordinary candidate lists retain their original exact hashes. Pin-bearing
+// requests now reserve items for the named wearer before the beam expands;
+// only those corrected sequences intentionally have new hashes.
+const expectedOrdinary=["5b42786059592f5ee0fa06339f6cce8e91f101c9a3890624995afce46109a50b", "a42aa4afce947b3b31ab7e07cf59c580c624a3f6820256336b7d6e13771d7c57", "a1d4f8ef38e31085b532e2ee07f2a1429ecfe2c854a8000b95ab438d7248a712", "5a38ad1142f2f37c3e6aa751db472faed76ecb2dbff7b4868afa0b2ac3b51b8f"]
+const expectedPinned=["b7e3f5da07801d524d34daf2f14fb465f240bef252b3418c4feb714b5e85f61f", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "7b2e7a4457d3b53a2323f34ab5d1a32c1bf7d505a2a3f5acf4acae93ac87487f", "5b50eb5656e1bfc4341e62dc58d44f326d82cbd67232a6147de96142853f191f"]
 let checked=0, fixtureIndex=0
 for(const inp of [good,{...good,artifacts:artifacts.filter(a=>a.slotKey!=='circlet'||a.id.includes('040'))},{...good,artifacts:artifacts.map((a,i)=>i%4===0?{...a,id:undefined}:a)},{...good,artifacts:artifacts.map(a=>({...a,substats:[]}))}]){
- const bMemo=new WeakMap(),hash=createHash('sha256')
- const run=(o)=>{const a=searchGear(inp,members,{...o,_gearPreparation:bMemo});hash.update(JSON.stringify(a));checked++;return a}
+ const bMemo=new WeakMap(),ordinary=createHash('sha256'),pinned=createHash('sha256');let pinBuilds=0,pinQueries=0
+ const run=(o)=>{const a=searchGear(inp,members,{...o,_gearPreparation:bMemo});if(o.fixedArtifacts||o.fixedWeapons){pinned.update(JSON.stringify(a));pinQueries++;pinBuilds+=a.builds.length;for(const b of a.builds){for(const [c,slots] of Object.entries(o.fixedArtifacts??{}))for(const [slot,id] of Object.entries(slots))assert.equal(b.assignments[c].artifactIds[['flower','plume','sands','goblet','circlet'].indexOf(slot)],id);for(const [c,id] of Object.entries(o.fixedWeapons??{}))assert.equal(b.assignments[c].weaponId,id)}}else ordinary.update(JSON.stringify(a));checked++;return a}
  for(const o of [...variants,...variants.slice().reverse()])run(inp===good?o:{...o,allowPartialArtifacts:true})
  const row=run(defaults).builds[0]
  if(row)for(const c of members){const v=row.assignments[c],fixedArtifacts=Object.fromEntries(slots.map((s,i)=>[s,v.artifactIds[i]]));run({...defaults,fixedWeapons:{[c]:v.weaponId},fixedArtifacts:{[c]:fixedArtifacts}});run({...defaults,fixedArtifacts:{[c]:{circlet:v.artifactIds[4]}}})}
- assert.equal(hash.digest('hex'),expected[fixtureIndex++])
+ assert.equal(ordinary.digest('hex'),expectedOrdinary[fixtureIndex])
+ assert.equal(pinned.digest('hex'),expectedPinned[fixtureIndex++])
+ assert.equal(pinBuilds,pinQueries*4)
 }
 assert.equal(checked,148)
 })

@@ -1,0 +1,183 @@
+--- a/internal/weapons/common/sacrificial.go
++++ b/internal/weapons/common/sacrificial.go
+@@ -9,6 +9,7 @@
+ 	"github.com/genshinsim/gcsim/pkg/core/event"
+ 	"github.com/genshinsim/gcsim/pkg/core/glog"
+ 	"github.com/genshinsim/gcsim/pkg/core/info"
++	"github.com/genshinsim/gcsim/pkg/core/keys"
+ 	"github.com/genshinsim/gcsim/pkg/core/player/character"
+ )
+ 
+@@ -45,7 +46,7 @@
+ 		if c.Player.Active() != char.Index() {
+ 			return
+ 		}
+-		if atk.Info.AttackTag != attacks.AttackTagElementalArt {
++		if atk.Info.AttackTag != attacks.AttackTagElementalArt && !(char.Base.Key == keys.Lauma && atk.Info.AttackTag == attacks.AttackTagElementalArtHold && atk.Info.Abil == "Hymn of Eternal Rest (Hold)") {
+ 			return
+ 		}
+ 		if char.StatusIsActive(icdKey) {
+--- /dev/null
++++ b/internal/tests/characters/lauma_sacrificial_hold_test.go
+@@ -0,0 +1,161 @@
++package characters
++
++import (
++	"fmt"
++	_ "github.com/genshinsim/gcsim/internal/characters/aino"
++	_ "github.com/genshinsim/gcsim/internal/characters/citlali"
++	_ "github.com/genshinsim/gcsim/internal/characters/lauma"
++	_ "github.com/genshinsim/gcsim/internal/weapons/catalyst/sacrificial"
++	"github.com/genshinsim/gcsim/pkg/core/action"
++	"github.com/genshinsim/gcsim/pkg/core/attacks"
++	"github.com/genshinsim/gcsim/pkg/core/attributes"
++	"github.com/genshinsim/gcsim/pkg/core/combat"
++	"github.com/genshinsim/gcsim/pkg/core/event"
++	"github.com/genshinsim/gcsim/pkg/core/info"
++	"github.com/genshinsim/gcsim/pkg/core/keys"
++	"github.com/genshinsim/gcsim/pkg/testhelper"
++	"testing"
++)
++
++func TestLaumaSacrificialHoldAndControls(t *testing.T) {
++	for _, mode := range []string{"hold", "tap", "whiff", "offfield", "citlali-tap"} {
++		t.Run(mode, func(t *testing.T) {
++			procs := 0
++			for seed := int64(1); seed <= 12; seed++ {
++				c, targets := makeCore(1)
++				who := keys.Lauma
++				if mode == "citlali-tap" {
++					who = keys.Citlali
++				}
++				p := testhelper.DefaultProfile(who, keys.SacrificialFragments)
++				p.Base.Ascension = 6
++				p.Weapon.Level = 1
++				p.Weapon.MaxLevel = 20
++				p.Weapon.Refine = 5
++				idx, err := c.AddChar(p)
++				if err != nil {
++					t.Fatal(err)
++				}
++				active := idx
++				if who == keys.Lauma {
++					active, err = c.AddChar(testhelper.DefaultProfile(keys.Aino, testhelper.TestWeaponKey))
++					if err != nil {
++						t.Fatal(err)
++					}
++				}
++				c.Player.SetActive(active)
++				c.Combat.DefaultTarget = targets[0].Key()
++				if err = c.Init(); err != nil {
++					t.Fatal(err)
++				}
++				c.Rand.Seed(seed)
++				advanceCoreFrame(c)
++				step := func(n int) {
++					for range n {
++						advanceCoreFrame(c)
++					}
++				}
++				if who == keys.Lauma {
++					targets[0].SetAuraDurability(info.ReactionModKeyDendro, 100, idx)
++					reactions := 0
++					c.Events.Subscribe(event.OnLunarBloom, func(...any) { reactions++ }, "real-dew-sac-test")
++					c.QueueAttack(info.AttackInfo{ActorIndex: active, Abil: "Dew setup Hydro", AttackTag: attacks.AttackTagNormal, Element: attributes.Hydro, Durability: 25, Mult: 1, ICDTag: attacks.ICDTagNone}, combat.NewSingleTargetHit(targets[0].Key()), 0, 0)
++					step(170)
++					if reactions < 1 || c.Player.Dew() < 1 {
++						t.Fatalf("seed%d real Lunar-Bloom/Dew setup failed: %d/%d", seed, reactions, c.Player.Dew())
++					}
++					if err = c.Player.Exec(action.ActionSwap, keys.Lauma, nil); err != nil {
++						t.Fatal(err)
++					}
++					step(75)
++				}
++				d := c.Player.ByIndex(idx)
++				hold := mode == "hold" || mode == "whiff" || mode == "offfield"
++				if mode == "whiff" || mode == "offfield" {
++					c.Combat.SetEnemyPos(0, info.Point{X: 20, Y: 20})
++				}
++				initial, damage, offFieldDot := 0, 0, 0
++				c.Events.Subscribe(event.OnEnemyDamage, func(args ...any) {
++					a := args[1].(*info.AttackEvent)
++					if a.Info.ActorIndex != idx || args[2].(float64) <= 0 {
++						return
++					}
++					damage++
++					if (hold && a.Info.Abil == "Hymn of Eternal Rest (Hold)") || (!hold && (a.Info.Abil == "Hymn of Hunting (Press)" || a.Info.Abil == "Obsidian Tzitzimitl DMG")) {
++						initial++
++					}
++					if a.Info.Abil == "Frostgrove Sanctuary" && c.Player.Active() != idx {
++						offFieldDot++
++					}
++				}, "real-sac-held-damage")
++				params := map[string]int{}
++				if hold {
++					params["hold"] = 1
++				}
++				if err = c.Player.ReadyCheck(action.ActionSkill, who, params); err != nil {
++					t.Fatal(err)
++				}
++				if err = c.Player.Exec(action.ActionSkill, who, params); err != nil {
++					t.Fatal(err)
++				}
++				if mode == "offfield" {
++					step(60)
++					if err = c.Player.Exec(action.ActionSwap, keys.Aino, nil); err != nil {
++						t.Fatal(err)
++					}
++					step(9)
++					if c.Player.Active() == idx {
++						t.Fatal("off-field control swap failed")
++					}
++					c.Combat.SetEnemyPos(0, info.Point{})
++					step(210)
++				} else {
++					step(100)
++				}
++				proc := d.StatusIsActive("sacrificial-cd")
++				if mode == "whiff" {
++					if damage != 0 || proc || d.Cooldown(action.ActionSkill) <= 0 {
++						t.Errorf("seed%d whiff activated Sac: damage=%d proc=%v cd=%d", seed, damage, proc, d.Cooldown(action.ActionSkill))
++					}
++					continue
++				}
++				if mode == "offfield" {
++					if initial != 0 || offFieldDot < 1 || proc || d.Cooldown(action.ActionSkill) <= 0 {
++						t.Errorf("seed%d off-field/whiff control initial=%d dots=%d proc=%v cd=%d", seed, initial, offFieldDot, proc, d.Cooldown(action.ActionSkill))
++					}
++					continue
++				}
++				if initial != 1 {
++					t.Errorf("seed%d expected 1 genuine initial skill hit; got %d for %s", seed, initial, fmt.Sprint(who))
++					continue
++				}
++				if !proc {
++					if d.Cooldown(action.ActionSkill) <= 0 {
++						t.Errorf("seed%d cooldown reset without proc", seed)
++					}
++					continue
++				}
++				procs++
++				if d.Cooldown(action.ActionSkill) > 0 {
++					t.Errorf("seed%d Sac proc did not reset cooldown", seed)
++					continue
++				}
++				oldDur := d.StatusDuration("sacrificial-cd")
++				if err = c.Player.ReadyCheck(action.ActionSkill, who, nil); err != nil {
++					t.Fatal(err)
++				}
++				if err = c.Player.Exec(action.ActionSkill, who, nil); err != nil {
++					t.Fatal(err)
++				}
++				step(100)
++				if d.Cooldown(action.ActionSkill) <= 0 || d.StatusDuration("sacrificial-cd") >= oldDur {
++					t.Errorf("seed%d Sac proc lockout changed: cd=%d oldDur=%d newDur=%d", seed, d.Cooldown(action.ActionSkill), oldDur, d.StatusDuration("sacrificial-cd"))
++				}
++			}
++			t.Logf("real Sac resets %d/12", procs)
++			if mode != "whiff" && mode != "offfield" && procs < 4 {
++				t.Errorf("expected >=4 real resets in %s; got %d", mode, procs)
++			}
++		})
++	}
++}

@@ -10,7 +10,8 @@ import {createComparisonQueue,runComparisonJob} from '../../team-optimizer/compa
 const source=await readFile(new URL('../../team-optimizer/app.js',import.meta.url),'utf8')
 const validation=source.slice(source.indexOf('function completeTeamResultProof('),source.indexOf('function finishTeamRunStatus('))
 const proofContext=vm.createContext({list:x=>Array.isArray(x)?x:[]})
-vm.runInContext(validation+'\nthis.valid=validTeamSearchResponse;this.proof=completeTeamResultProof;',proofContext)
+const physicalIndexes=source.slice(source.indexOf('function indexUiPhysicalItems('),source.indexOf('function validateTeamInventory('))
+vm.runInContext(physicalIndexes+'\n'+validation+'\nthis.valid=validTeamSearchResponse;this.live=validLiveTeamSearchResponse;this.proof=completeTeamResultProof;',proofContext)
 const rosterA=['Nefer','Bennett','Sucrose','Xingqiu'],rosterB=['Flins','Columbina','Fischl','Sucrose']
 const profileA={id:'account-a',name:'Alpha'},profileB={id:'account-b',name:'Beta'}
 const build='test-history-revision'
@@ -221,18 +222,30 @@ function appComparisonHarness(){
  assert.ok(block.includes('function startCrossComparison'))
  const nodes=new Map(),$=id=>{if(!nodes.has(id))nodes.set(id,{disabled:false,scrollIntoView(){},textContent:''});return nodes.get(id)}
  const requests=plans(),a=measured(),b=measured({members:rosterB,average:130000,peak:160000})
- const profileData=new Map([[profileA.id,{inventory:requests[0].request.inventory,result:out(a,{rounds:2})}],
-  [profileB.id,{inventory:requests[1].request.inventory,result:out(b,{rounds:2})}]])
+ // Full strict measured fixture for the actual queued UI path. Different
+ // accounts can have the same characters/item keys but different copies.
+ const slots=['flower','plume','sands','goblet','circlet']
+ const profileData=new Map([a,b].map((row,i)=>{
+  const {profile,request}=requests[i],prefix=profile.id
+  Object.assign(request,{locked:[],excluded:[],mode:'search',artifactLevelFilter:true})
+  request.inventory.weapons=row.members.map((_,j)=>({id:prefix+'-w'+j,key:'FavoniusSword'}))
+  request.inventory.artifacts=row.members.flatMap((_,j)=>slots.map((slotKey,k)=>({id:prefix+'-a'+j+'-'+k,slotKey,setKey:'NoblesseOblige'})))
+  row.assignments=Object.fromEntries(row.members.map((k,j)=>[k,{weaponId:prefix+'-w'+j,weapon:{id:prefix+'-w'+j},
+   artifactIds:slots.map((_,n)=>prefix+'-a'+j+'-'+n),
+   artifacts:Object.fromEntries(slots.map((slotKey,n)=>[slotKey,{id:prefix+'-a'+j+'-'+n,slotKey}]))}]))
+  return [profile.id,{inventory:request.inventory,result:out(row,{rounds:2,artifactLevelFilter:true,searchContext:{mode:'search',locked:[],excluded:[]}})}]
+ }))
  const seen=[],statusLog=[],store=new Map(),diskWrites=[]
  const cache={key:body=>JSON.stringify({...body,inventory:true}),remember(key,o){store.set(key,o);return true},read:key=>store.get(key),recentRequest:key=>store.get(key),scopeId:()=>ctx.localActive===profileA.id?'a'.repeat(64):'b'.repeat(64)}
  const ctx=vm.createContext({
   $, embedded:false,isLocal:true,comparisonRunning:false,localInventoryBusy:false,running:null,teamPendingKey:null,liveReplays:new Set(),
   scoreServiceChanged:false,inventory:profileData.get(profileA.id).inventory,localActive:profileA.id,
+  manualActive:()=>false,carryMode:()=> 'automatic',
   lastResults:profileData.get(profileA.id).result,teamRenderedKey:'keyA',localProfiles:[profileA,profileB],
   comparisonSlots:{A:null,B:null},comparisonPlans:{A:null,B:null},comparisonQueuedResults:new Map(),
   comparisonProgress:'',activeComparisonQueue:null,caps:{nativeRoundProof:true,jobProgress:true},locks:[],
   makeComparisonSnapshot,comparisonPair,createComparisonQueue,runComparisonJob,structuredClone,fmt:String,
-  teamRecentBuild:()=>build,historyRevision:()=>build,completeTeamResultProof:proofContext.proof,validTeamSearchResponse:proofContext.valid,
+  teamRecentBuild:()=>build,historyRevision:()=>build,completeTeamResultProof:proofContext.proof,validTeamSearchResponse:proofContext.valid,validLiveTeamSearchResponse:proofContext.live,
   memberKeys:r=>r.members.map(x=>typeof x==='string'?x:x.key),resultMetric:(r,m)=>m==='peak'?r.simulation.cumulativePeak.dps:r.simulation.dps,
   rankedResultGroups:o=>o.results.map(r=>({leaders:{average:r,peak:r}})),rankResultGroups:g=>g,
   teamSearchRequest:()=>({...requests.find(x=>x.profileId===ctx.localActive).request,locked:[],excluded:[],mode:'search'}),
@@ -246,13 +259,13 @@ function appComparisonHarness(){
    return new Response(JSON.stringify({id,state:'done',result:profileData.get(id).result}),{headers:{'content-type':'application/json','X-Optimizer-History-Revision':build}})
   }
  })
- vm.runInContext(block+'\nrenderCrossProfileComparison=()=>{};this.pin=pinComparisonResult;this.plan=queueComparisonPlan;this.start=startCrossComparison;',ctx)
+ vm.runInContext(block+'\nrenderCrossProfileComparison=()=>{};this.pin=pinComparisonResult;this.plan=queueComparisonPlan;this.start=startCrossComparison;this.queueControls=renderComparisonQueueControls;',ctx)
  const origin=()=>({inventory:ctx.inventory,profileId:ctx.localActive,key:ctx.teamRenderedKey,build})
  const switchTo=id=>{
   ctx.localActive=id;ctx.inventory=profileData.get(id).inventory;ctx.lastResults=profileData.get(id).result
   ctx.teamRenderedKey='key-'+id
  }
- return {ctx,seen,statusLog,origin,switchTo,profileData,diskWrites}
+ return {ctx,seen,statusLog,origin,switchTo,profileData,diskWrites,nodes,$}
 }
 test('actual UI pin rejects stale card even after switching account and preserves exact A/B identity',()=>{
  const h=appComparisonHarness(),{ctx}=h
@@ -294,4 +307,83 @@ test('malformed member field is rejected without throwing; mismatched seed preve
  const pair=comparisonPair(snapshot(measured()),snapshot(measured({seed:254124}),profileB))
  assert.ok(pair.mismatches.includes('seed'))
  assert.equal(pair.average,null)
+})
+
+test('actual UI can pin a measured A and calculate only the queued B; A remains exact',async()=>{
+ const h=appComparisonHarness(),{ctx,seen}=h
+ assert.equal(ctx.pin('A',ctx.lastResults.results[0],ctx.lastResults.meta,ctx.lastResults,h.origin()),true)
+ const priorA=ctx.comparisonSlots.A
+ h.switchTo(profileB.id);ctx.plan('B')
+ ctx.queueControls();assert.equal(h.$('cross-compare-run').disabled,false);assert.equal(h.$('cross-compare-run').textContent,'Рассчитать оставшийся отряд')
+ await ctx.start()
+ assert.deepEqual(seen.map(x=>x.carry),['Flins'])
+ assert.strictEqual(ctx.comparisonSlots.A,priorA)
+ assert.equal(ctx.comparisonSlots.B.average,130000)
+ assert.equal(ctx.comparisonPlans.B,null,'completed request no longer retains raw inventory')
+ assert.deepEqual(h.diskWrites.map(x=>x.scope),['b'.repeat(64)])
+ assert.equal(comparisonPair(ctx.comparisonSlots.A,ctx.comparisonSlots.B).average.absolute,30000)
+})
+test('after B fails, retry resumes the outstanding B only; untouched confirmed A is not re-run',async()=>{
+ const h=appComparisonHarness(),{ctx,seen}=h
+ ctx.plan('A');h.switchTo(profileB.id);ctx.plan('B')
+ const transport=ctx.fetch,attempts=[]
+ ctx.fetch=async(url,opts)=>{
+  const carry=JSON.parse(opts.body).carry;attempts.push(carry)
+  if(carry==='Flins'&&attempts.filter(c=>c==='Flins').length===1)throw Error('transient failure')
+  return transport(url,opts)
+ }
+ await ctx.start()
+ assert.deepEqual(attempts,['Nefer','Flins'])
+ const first=ctx.comparisonSlots.A
+ assert.ok(first)
+ assert.equal(ctx.comparisonSlots.B,null)
+ assert.equal(ctx.comparisonPlans.A,null)
+ await ctx.start()
+ assert.deepEqual(attempts,['Nefer','Flins','Flins'])
+ assert.strictEqual(ctx.comparisonSlots.A,first)
+ assert.equal(ctx.comparisonSlots.B.average,130000)
+ assert.deepEqual(h.diskWrites.map(x=>x.scope),['a'.repeat(64),'b'.repeat(64)])
+ // No pending work after both verified results.
+ await ctx.start()
+ assert.deepEqual(attempts,['Nefer','Flins','Flins'])
+})
+
+for(const [name,mutate] of [
+ ['foreign weapon',(r,a)=>{const g=r.results[0].assignments.Flins,w=a.results[0].assignments.Nefer;g.weaponId=w.weaponId;g.weapon.id=w.weapon.id}],
+ ['foreign artifact',(r,a)=>{const g=r.results[0].assignments.Flins,w=a.results[0].assignments.Nefer;g.artifactIds[0]=w.artifactIds[0];g.artifacts.flower.id=w.artifacts.flower.id}],
+ ['wrong physical slot',r=>{const g=r.results[0].assignments.Flins;g.artifactIds[0]=g.artifactIds[1];g.artifacts.flower.id=g.artifactIds[1];g.artifactIds[1]=null;delete g.artifacts.plume}],
+ ['artifact filter',r=>r.meta.artifactLevelFilter=false],
+ ['mode',r=>r.meta.searchContext.mode='gear'],
+ ['locks',r=>r.meta.searchContext.locked=['Fischl']],
+ ['exclusions',r=>r.meta.searchContext.excluded=['Bennett']],
+ ['foreign metric leader',r=>{const best=r.results[0];const alt=structuredClone(best);alt.assignments.Flins.weaponId='foreign';alt.assignments.Flins.weapon.id='foreign';best.metricLeaders={peak:alt}}],
+ ['foreign additional result',r=>{const best=r.results[0];const alt=structuredClone(best);alt.assignments.Flins.artifactIds[0]='foreign';alt.assignments.Flins.artifacts.flower.id='foreign';r.additionalResults=[alt]}],
+ ['missing measured gear',r=>{delete r.results[0].assignments}]
+])test('queued B rejects '+name+'; verified A stays saved',async()=>{
+  const h=appComparisonHarness(),{ctx,seen}=h
+  const a=h.profileData.get(profileA.id).result,b=h.profileData.get(profileB.id).result
+  mutate(b,a)
+  assert.equal(proofContext.valid(b),true,'valid structural/legacy gear contract')
+  assert.equal(proofContext.proof(b,true),true,'strict native proof remains complete')
+  ctx.plan('A');h.switchTo(profileB.id);ctx.plan('B')
+  await ctx.start()
+  assert.deepEqual(seen.map(x=>x.carry),['Nefer','Flins'])
+  assert.equal(ctx.comparisonSlots.A.average,100000)
+  assert.equal(ctx.comparisonSlots.B,null,'wrong result must not become a measured comparison')
+  assert.ok(ctx.comparisonPlans.B,'B can be retried')
+  assert.deepEqual(h.diskWrites.map(x=>x.scope),['a'.repeat(64)],'never persist wrong profile data')
+})
+
+test('queued valid partial physical gear and different source actor order remain accepted',async()=>{
+ const h=appComparisonHarness(),{ctx}=h
+ const b=h.profileData.get(profileB.id).result,row=b.results[0],g=row.assignments.Flins
+ g.artifactIds[0]=null;delete g.artifacts.flower
+ row.rotation.members=['Sucrose','Flins','Columbina','Fischl']
+ row.metricLeaders={peak:structuredClone(row)}
+ ctx.plan('A');h.switchTo(profileB.id);ctx.plan('B')
+ await ctx.start()
+ assert.equal(ctx.comparisonSlots.A.average,100000)
+ assert.equal(ctx.comparisonSlots.B.average,130000)
+ assert.equal(ctx.comparisonPlans.B,null)
+ assert.deepEqual(h.diskWrites.map(x=>x.scope),['a'.repeat(64),'b'.repeat(64)])
 })

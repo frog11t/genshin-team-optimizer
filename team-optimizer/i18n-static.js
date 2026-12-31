@@ -63,6 +63,7 @@
     'Добавить расчёт B': 'Add Calculation B',
     'Сравнение отрядов': 'Team Comparison',
     'Рассчитать оба по очереди': 'Calculate Both Sequentially',
+    'Рассчитать оставшийся отряд': 'Calculate Remaining Team',
     'Остановить сравнение': 'Stop Comparison',
     'Закрыть выбор героя': 'Close Character Picker',
     'Поиск главного героя': 'Search Main DPS',

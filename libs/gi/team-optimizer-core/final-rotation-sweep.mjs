@@ -3,9 +3,10 @@
 import {gearKey} from './equipped-baseline.mjs'
 import {rotationBehaviorKey} from './rotation-behavior.mjs'
 import {terminalSettlementFrames} from './terminal-settlement.mjs'
+import {hasNeferTerminalTail} from './nefer-terminal-tail.mjs'
 
 export const finalTailPolicy=p=>{
- const dynamic=(p?.id==='nefer-two-swaps'||p?.id==='nefer-simple'||p?.customTail==='nefer-two-swaps')&&p?.body?.includes('nefer burst;')
+ const dynamic=hasNeferTerminalTail(p)
  const tail=terminalSettlementFrames(p)
  return dynamic?'30–55f':tail?tail+'f':null
 }

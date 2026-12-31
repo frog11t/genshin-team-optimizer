@@ -107,8 +107,12 @@ function norm(arr,prefix){
 }
 function role(char,team,good,o,weapons) {
  const custom=lookup(o.profiles,char)??{}, prior=lookup(P,char), incl=good.characters.find(x=>x?.key===char)
- const expanded=!legacyCarries.has(team[0]), explicit=lookup(o.roleModes,char)
- const generated=expanded?gearRoleProfile(char,{team,mode:explicit}):null
+ // Danica is a recent release with a contextual support profile even in
+ // the legacy Sandrone gear path. Do not fall back to unrelated HP/DEF or
+ // reject new signature weapon types for her there.
+ const legacyDanicaGuard=o._danicaLegacyGuard===true&&char==='Danica'&&team[0]!==char
+ const expanded=!legacyCarries.has(team[0])||char==='Danica'&&!legacyDanicaGuard, explicit=lookup(o.roleModes,char)
+ const generated=expanded?gearRoleProfile(char,{team,mode:explicit,legacyDanicaGuard}):null
  const keep=prior&&(!expanded||char!==team[0]&&!explicit&&generated?.role!=='reaction')
  const base=keep?(expanded?{...generated,...prior,usefulKeys:Object.keys(prior.weights).filter(k=>['atk_','hp_','def_','critRate_','critDMG_','eleMas','enerRech_'].includes(k)&&prior.weights[k]>.05)}:prior):generated??{}
  let known=custom.weaponType??lookup(o.characterWeaponTypes,char)??base.weaponType??incl?.weaponType??lookup(ENGINE_CHARACTER_WEAPONS,char)??charKinds[char.toLowerCase()]??(char.startsWith('Traveler')?'sword':undefined)
@@ -156,6 +160,25 @@ function frontier(groups,limit){
  }
  return r.sort(byScore)
 }
+// Explicit physical pins are constraints on the whole team, not merely
+// preferences for the wearer's eventual beam step. Reserve them before any
+// unpinned wearer is ranked. Artifact and weapon IDs have separate namespaces.
+function physicalPins(team,options){
+ const artifacts=new Map(),weapons=new Map()
+ const reserve=(map,id,c)=>{
+  if(id==null)return true
+  const key=String(id)
+  if(map.has(key))return false
+  map.set(key,c);return true
+ }
+ for(const c of team){
+  if(!reserve(weapons,lookup(options.fixedWeapons,c),c))return null
+  const fixed=lookup(options.fixedArtifacts,c)
+  for(const slot of SLOTS)if(!reserve(artifacts,lookup(fixed,slot),c))return null
+ }
+ return {artifacts,weapons}
+}
+const pinnedForOther=(pins,id,c)=>pins?.has(id)&&pins.get(id)!==c
 function eligible(x,c,o){
  if(o.allowBorrow===false&&x.location&&!samePhysicalOwner(x.location,c))return false
  if(o.respectLocks&&x.lock&&!samePhysicalOwner(x.location,c))return false
@@ -174,8 +197,10 @@ function eligible(x,c,o){
   const forced=lookup(o.requiredSets,c),uncredited=lookup(o.uncreditedSetsByCharacter,c)??[]
   const protectedChars=o.protectedCharacters??[]
   if(forced!=null&&typeof forced!=='string'&&!stringList(forced)||!stringList(uncredited)||!stringList(protectedChars))return null
-  return JSON.stringify([c,r.weights,r.mainStats,r.sets,!!r.softMains,forced,uncredited,!!o.deepwoodUseful,
-   o.slotWidth,o.partialWidth,o.artLimit,o.allowBorrow===false,!!o.respectLocks,protectedChars,[...(o._emptySlots??[])]])
+  const inputs=[c,r.weights,r.mainStats,r.sets,!!r.softMains,forced,uncredited,!!o.deepwoodUseful,
+   o.slotWidth,o.partialWidth,o.artLimit,o.allowBorrow===false,!!o.respectLocks,protectedChars,[...(o._emptySlots??[])]]
+  if(o._artifactPins?.size)inputs.push(o._artifactPinsKey)
+  return JSON.stringify(inputs)
  }
  // Armor choice objects keep maps of physical item records from the immutable
  // prepared inventory. Copy mutable containers so a result card or test can
@@ -210,6 +235,46 @@ function eligible(x,c,o){
   cache.set(key,scores)
   return scores
  }
+ // Repeated independent physical-conflict recoveries need the same role's raw
+ // order, but not the same exclusions. Rank immutable rows once per request;
+ // every ban/pin/ownership check is still applied at selection time.
+ function recoveryRank(prepared,r,scoreMemo){
+  const byScoreMemo=prepared.rankByScore,parsed=prepared.parsed
+  if(!scoreMemo||!byScoreMemo||parsed.length<96||parsed.length>30000)return null
+  let state=byScoreMemo.get(scoreMemo)
+  if(!state){
+   const capacity=Math.min(12,Math.floor(30000/parsed.length))
+   if(byScoreMemo.size>=capacity)byScoreMemo.delete(byScoreMemo.keys().next().value)
+   byScoreMemo.set(scoreMemo,{calls:1});return null
+  }
+  byScoreMemo.delete(scoreMemo);byScoreMemo.set(scoreMemo,state)
+  if(state.disabled)return null
+  if(state.ranks)return state.ranks
+  if(++state.calls<3)return null
+  const free=SLOTS.map(()=>[]),sets=SLOTS.map(()=>new Map())
+  for(const b of parsed){
+   const {a,slot:i}=b
+   if(!slotAllowed(a,SLOTS[i],r))continue
+   let score=scoreMemo[b.order]
+   if(!Number.isFinite(score)){
+    const pref=r.mainStats[SLOTS[i]]
+    const fit=r.softMains&&i>=2&&pref?.length?(pref.includes(a.mainStatKey)?7:-12):0
+    score=fit+dot(b.s,r.weights)
+    if(!Number.isFinite(score)){state.disabled=true;return null}
+    scoreMemo[b.order]=score
+   }
+   free[i].push({a,s:b.s,exact:b.exact,score,rowId:b.order})
+  }
+  for(let i=0;i<SLOTS.length;i++){
+   free[i].sort(byScore)
+   for(const row of free[i]){
+    let list=sets[i].get(row.a.setKey)
+    if(!list)sets[i].set(row.a.setKey,list=[])
+    list.push(row)
+   }
+  }
+  return state.ranks={free,sets,id:++prepared.rankSerial}
+ }
  function computeArmorOptions(c,r,prepared,o,ban,fullRanking=false){
  const {parsed}=prepared
  const {slotWidth,partialWidth,artLimit}=o;const pools=SLOTS.map(()=>[])
@@ -241,9 +306,27 @@ function eligible(x,c,o){
   const b=prepared.artifactById.get(String(fixed[slot]))
   return b?.slot===i?[b]:[]
  }).sort((a,b)=>a.order-b.order):parsed
- for(const b of fixedRows){
+ const ranks=ban&&!fullRanking&&fixedRows===parsed?recoveryRank(prepared,r,scoreMemo):null
+ if(ranks){
+  for(let i=0;i<SLOTS.length;i++){
+   const id=fixed[SLOTS[i]]==null?null:String(fixed[SLOTS[i]])
+   const take=(rows,chosen)=>{
+    for(const x of rows){
+     const a=x.a
+     if(ban.has(a.id)||pinnedForOther(o._artifactPins,a.id,c)||!eligible(a,c,o)||id!==null&&id!==a.id)continue
+     chosen.push(x)
+     if(chosen.length===slotWidth)break
+    }
+   }
+   take(ranks.free[i],pools[i])
+   for(const k of wanted){
+    const src=ranks.sets[i].get(k)
+    if(src){const dst=[];take(src,dst);if(dst.length)groupsBySet[i].set(k,dst)}
+   }
+  }
+ }else for(const b of fixedRows){
   const a=b.a,i=b.slot
-  if(ban?.has(a.id)||!eligible(a,c,o)||!slotAllowed(a,SLOTS[i],r))continue
+  if(ban?.has(a.id)||pinnedForOther(o._artifactPins,a.id,c)||!eligible(a,c,o)||!slotAllowed(a,SLOTS[i],r))continue
   if(fixed[SLOTS[i]]!=null&&String(fixed[SLOTS[i]])!==a.id)continue
   let score=scoreMemo?.[b.order]
   if(!Number.isFinite(score)){
@@ -274,6 +357,18 @@ function eligible(x,c,o){
   }
  }
  if(pools.some(p=>!p.length))return []
+ // Different earlier assignments can leave exactly the same ordered physical
+ // alternatives in all five slots. The beam then has identical feasible input.
+ // Key the actual score profile and every scoring/selection option, not merely
+ // the final five IDs. Keep the cache bounded to this immutable inventory/job.
+ const memo=ranks&&stringList(sets)&&stringList(uncredited)?prepared.resolvedArmor:null
+ const resolvedKey=memo&&JSON.stringify([ranks.id,c,sets,mixed,!!forced,uncredited,!!o.deepwoodUseful,slotWidth,partialWidth,artLimit,
+  pools.map(list=>list.map(v=>v.rowId??-1)),groupsBySet.map(bySet=>sets.map(k=>bySet.get(k)?.map(v=>v.rowId)??[]))])
+ if(resolvedKey&&memo.has(resolvedKey)){
+  const cached=memo.get(resolvedKey);memo.delete(resolvedKey);memo.set(resolvedKey,cached)
+  return copyArmorChoices(cached)
+ }
+
 
  // Only score complete, role-relevant sets; partial set stacking is not presumed to activate team buffs.
  const groups=[]
@@ -313,14 +408,19 @@ function eligible(x,c,o){
    solveSlots(off<0?choices:choices.map((p,i)=>i===off?pools[i].slice(0,slotWidth):p),collected)
   if(collected.length)groups.push(distinctSorted(collected,x=>x.key,artLimit))
  }
- return frontier(groups,artLimit)
+ const selected=frontier(groups,artLimit)
+ if(resolvedKey){
+  if(memo.size>=64)memo.delete(memo.keys().next().value)
+  memo.set(resolvedKey,copyArmorChoices(selected))
+ }
+ return selected
 }
 function weaponOptions(c,r,weapons,o,ban){
  // Use preferred known weapons for the role; never infer class from a name or permit an unknown-class item.
  const fixed=lookup(o.fixedWeapons,c),keys=lookup(o._seedWeaponKeys,c)
  const list=[]
  for(const w of weapons){
-  if(!eligible(w,c,o)||ban?.has(w.id)||fixed!=null&&String(fixed)!==w.id||keys&&!keys.includes(w.key))continue
+  if(pinnedForOther(o._weaponPins,w.id,c)||!eligible(w,c,o)||ban?.has(w.id)||fixed!=null&&String(fixed)!==w.id||keys&&!keys.includes(w.key))continue
   const type=classOf(lookup(o.weaponTypes,w.key)??w.weaponType??(r.contextualWeapon?weaponCatalogType(w.key):undefined)??weaponKinds[w.key?.toLowerCase()]??(r.weapons.includes(w.key)?r.weaponType:''))
   if(!type||!r.weaponType||type!==r.weaponType)continue
   const ix=r.weapons.indexOf(w.key)
@@ -342,13 +442,14 @@ function personal(arts,ws,o){
 // Expansion only needs scores, physical occupancy, and set pattern. Defer
 // constructing full assignment containers until the bounded frontier selects
 // them. Compute repeated per-parent and per-choice data once per beam step.
-function prepareExtensionParent(a){
+function prepareExtensionParent(a,preserveSlots){
+ const ids=preserveSlots?Object.values(a.assignments).flatMap(b=>b.artifactIds):a.artifactIds
  return {a, weaponSet:new Set(a.weaponIds), artifactSet:new Set(a.artifactIds),
-  weaponPrefix:JSON.stringify(a.weaponIds).slice(1,-1),artifactPrefix:JSON.stringify(a.artifactIds).slice(1,-1),groups:new Map()}
+  weaponPrefix:JSON.stringify(a.weaponIds).slice(1,-1),artifactPrefix:JSON.stringify(ids).slice(1,-1),groups:new Map()}
 }
-function prepareExtensionChoice(b){
+function prepareExtensionChoice(b,preserveSlots){
  const realArtifacts=b.artifactIds.filter(id=>id!==null)
- return {b,realArtifacts,weaponJson:JSON.stringify(b.weaponId),artifactsJson:JSON.stringify(realArtifacts).slice(1,-1)}
+ return {b,realArtifacts,weaponJson:JSON.stringify(b.weaponId),artifactsJson:JSON.stringify(preserveSlots?b.artifactIds:realArtifacts).slice(1,-1)}
 }
 function extendPrepared(parent,candidate,scale){
  const {a,weaponSet,artifactSet,groups}=parent,{b,realArtifacts}=candidate
@@ -418,7 +519,7 @@ function prepareGearInventory(good,o){
   parsed.push({a,slot:SLOTS.indexOf(a.slotKey),order:parsed.length,...stat(a,o)})
  }
  let artifactById
- const result={weapons,parsed,skippedArtifacts,skippedWeapons:good.weapons.length-weapons.length,...(use?{armorMemo:new Map(),artifactScoreMemo:new Map()}:{}),
+ const result={weapons,parsed,skippedArtifacts,skippedWeapons:good.weapons.length-weapons.length,...(use?{armorMemo:new Map(),artifactScoreMemo:new Map(),rankByScore:new Map(),rankSerial:0,resolvedArmor:new Map()}:{}),
   get artifactById(){return artifactById??=new Map(parsed.map(row=>[row.a.id,row]))}}
  levels?.set(min,result)
  return result
@@ -495,6 +596,27 @@ export function proposeFavoniusCritNeighbors(good,team,loadout,options={}){
  return results
 }
 
+// A raw stock of four pieces may be unusable with locks or borrowing
+// restrictions. Match four distinct physical items to eligible wearers before
+// deciding whether this slot can be shared by the complete party.
+function hasAssignableStock(rows, team, o, slot){
+ if(rows.length<team.length)return false
+ if(!o.respectLocks && o.allowBorrow!==false && !o.protectedCharacters?.length&&!o._artifactPins?.size)return true
+ const occupied=new Map()
+ function place(who,visited){
+  const fixed=lookup(lookup(o.fixedArtifacts,who),slot)
+  for(const item of rows){
+   if(visited.has(item.id)||pinnedForOther(o._artifactPins,item.id,who)||fixed!=null&&String(fixed)!==item.id||!eligible(item,who,o))continue
+   visited.add(item.id)
+   if(!occupied.has(item.id)||place(occupied.get(item.id),visited)){
+    occupied.set(item.id,who)
+    return true
+   }
+  }
+  return false
+ }
+ return team.every(who=>place(who,new Set()))
+}
 export function searchGear(good,team,options={}){
  const stats={characters:0,inventoryArtifacts:0,inventoryWeapons:0,expanded:0}
  const diagnostics=[]
@@ -502,6 +624,18 @@ export function searchGear(good,team,options={}){
  if(!good||!Array.isArray(good.characters)||!Array.isArray(good.artifacts)||!Array.isArray(good.weapons))return fail('Нужен инвентарь GOOD с персонажами, оружием и артефактами.')
  if(!Array.isArray(team)||team.length!==4||new Set(team).size!==4||!team.every(x=>validKey(x)&&good.characters.some(c=>c?.key===x)))return fail('Нужны четыре разных персонажа, которые есть в экспорте.')
  const o={...options,team,slotWidth:cap(options.slotWidth,4,1,10),partialWidth:cap(options.partialWidth,5,1,32),artLimit:cap(options.artLimit,36,2,128),weaponLimit:cap(options.weaponLimit,6,1,25),personalLimit:cap(options.personalLimit,80,4,240),beamWidth:cap(options.beamWidth,36,1,128),maxBuilds:cap(options.maxBuilds,6,1,32)}
+ delete o._artifactPins;delete o._artifactPinsKey;delete o._weaponPins
+ if(options.fixedArtifacts||options.fixedWeapons){
+  const pins=physicalPins(team,options)
+  if(!pins)return fail('Один физический предмет закреплён за несколькими позициями.')
+  if(pins.artifacts.size){
+   o._artifactPins=pins.artifacts
+   // The shared per-job armor memo must not use another request's
+   // reserved IDs. Sorting normalizes support order without changing scores.
+   o._artifactPinsKey=JSON.stringify([...pins.artifacts].sort(([a],[b])=>a<b?-1:a>b?1:0))
+  }
+  if(pins.weapons.size)o._weaponPins=pins.weapons
+ }
  // Any Dendro unit can enable Dendro damage, including reactions owned by a
  // non-Dendro teammate. Unknown metadata remains conservative rather than
  // removing a possible buff for a newly added character.
@@ -511,19 +645,24 @@ export function searchGear(good,team,options={}){
  // This can only activate as a second pass for a physical item shortage,
  // never to replace a real item in a normal full loadout.
  if(o.allowPartialArtifacts){
-  o._emptySlots=new Set(SLOTS.filter((_,i)=>parsed.filter(p=>p.slot===i).length<team.length))
+  const bySlot=SLOTS.map(()=>[])
+  for(const row of parsed)bySlot[row.slot].push(row.a)
+  o._emptySlots=new Set(SLOTS.filter((_,i)=>!hasAssignableStock(bySlot[i],team,o,SLOTS[i])))
  }
  stats.inventoryArtifacts=parsed.length;stats.inventoryWeapons=weapons.length;stats.characters=team.length
  if(skippedArtifacts||skippedWeapons)diagnostics.push('Некорректные записи инвентаря пропущены (артефакты: '+skippedArtifacts+', оружие: '+skippedWeapons+').')
  o.profileByCharacter=Object.create(null)
  const setup=team.map(c=>{
   const r=role(c,team,good,o,weapons);if(r.norole)diagnostics.push(c+': нет настроенного профиля роли; это пробный вариант.')
-  if(!legacyCarries.has(team[0])&&r.family)o.profileByCharacter[c]={role:r.role,family:r.family,usefulKeys:[...(r.usefulKeys??[])],source:r.source??null,heuristic:true,unclassified:!!r.norole}
+  if((!legacyCarries.has(team[0])||c==='Danica'&&o._danicaLegacyGuard!==true)&&r.family)o.profileByCharacter[c]={role:r.role,family:r.family,usefulKeys:[...(r.usefulKeys??[])],source:r.source??null,heuristic:true,unclassified:!!r.norole}
   const w=weaponOptions(c,r,weapons,o)
   const a=armorOptions(c,r,prepared,o)
   const choices=personal(a,w,o)
   return {c,r,w,a,choices}
  })
+ // Without all 20 pieces, null positions distinguish the wearer; dropping them
+ // can incorrectly fold the same physical artifact on different allies into one build.
+ const preserveSlots=Boolean(o._emptySlots?.size)
  const empty=setup.find(x=>!x.choices.length)
  if(empty)return fail(empty.c+': не найдено: '+(!empty.w.length?'совместимое оружие в инвентаре.':'пять артефактов с подходящими сетами и главными статами.'))
  // Most constrained member first; deterministic tie break. Retain distinct set patterns.
@@ -531,14 +670,29 @@ export function searchGear(good,team,options={}){
  let beam=[{assignments:{},weaponIds:[],artifactIds:[],actives:[],score:0}]
  for(const {c,r,choices} of setup){
   const groups=new Map(),scale=o.team[0]===c?1.3:1,profile=lookup(o.profileByCharacter,c)
-  const preparedChoices=choices.map(prepareExtensionChoice)
+  const preparedChoices=choices.map(b=>prepareExtensionChoice(b,preserveSlots))
+  // A beam can contain several weapon variants of exactly the same already
+  // assigned artifacts (or vice versa). Their constrained fallback searches
+  // must be identical: only membership in the banned physical-ID sets matters.
+  // Scope these maps to this one character/beam step (at most beamWidth rows).
+  const recoveryArmor=new Map(),recoveryWeapons=new Map()
+  const recover=(cache,ids,find)=>{
+   const key=JSON.stringify([...ids].sort())
+   let rows=cache.get(key)
+   if(!rows){rows=find(new Set(ids));cache.set(key,rows)}
+   return rows
+  }
   const push=b=>{if(!b)return;stats.expanded++;let g=groups.get(b.groupKey);if(!g)groups.set(b.groupKey,g=[]);g.push(b)}
   for(const a of beam){
-   const parent=prepareExtensionParent(a)
+   const parent=prepareExtensionParent(a,preserveSlots)
    let found=0
    for(const b of preparedChoices){const x=extendPrepared(parent,b,scale);if(x){push(x);found++}}
    // Recover if a short candidate list was monopolized by earlier party members.
-   if(!found){const as=armorOptions(c,r,prepared,o,new Set(a.artifactIds));const ws=weaponOptions(c,r,weapons,o,new Set(a.weaponIds));for(const b of personal(as,ws,o).slice(0,4))push(extendPrepared(parent,prepareExtensionChoice(b),scale))}
+   if(!found){
+    const as=recover(recoveryArmor,a.artifactIds,ban=>armorOptions(c,r,prepared,o,ban))
+    const ws=recover(recoveryWeapons,a.weaponIds,ban=>weaponOptions(c,r,weapons,o,ban))
+    for(const b of personal(as,ws,o).slice(0,4))push(extendPrepared(parent,prepareExtensionChoice(b,preserveSlots),scale))
+   }
   }
   if(!groups.size)return fail('В пределах лимита поиска не найдено распределение без общих предметов.')
   // Scores alone sort each group. Only candidates actually visited by distinctSorted need a physical key.

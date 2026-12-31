@@ -152,6 +152,14 @@ function describe(kind,e){
  // https://mobalytics.gg/genshin-impact/characters/anastasya-build-guide
  case 'anastasya-stellar-main': return row({...crit,[atk]:1.25,[er]:.58,[em]:.09,atk:.045,cryo_dmg_:.35},[atk,er],[atk,'cryo_dmg_'],cr,{usefulKeys:[atk,...cr,er,em],setHints:['EpochalAdvent','DisenchantmentInDeepShadow','ScarletProof']})
  case 'anastasya-stellar-support': return row({...crit,[atk]:1.15,[er]:1.05,[em]:.09,atk:.045,cryo_dmg_:.35},[atk,er],[atk,'cryo_dmg_'],cr,{usefulKeys:[atk,...cr,er,em],setHints:['HeartOfTheFurnace','EpochalAdvent']})
+ // Danica's Royal Guard buff scales on her ATK, and her mandatory Q
+ // governs uptime (source: Mobalytics, released 7.3). Cleaner mostly uses
+ // ATK/crit reaction damage; EM has lower value. Prioritize the relevant
+ // roles without hard-coding a universal ER threshold or forcing any item.
+ // Blazing Lionfang only participates if present in an imported inventory;
+ // the official 7.3 event awarding it begins 31 December 2026.
+ case 'danica-cleaner': return row({...crit,[atk]:1.25,[er]:1.15,[em]:.11,atk:.045,electro_dmg_:.35},[atk,er],[atk,'electro_dmg_'],cr,{usefulKeys:[atk,...cr,er,em],setHints:['DisenchantmentInDeepShadow','HeartOfTheFurnace','TenacityOfTheMillelith']})
+ case 'danica-guard': return row({[atk]:1.55,[er]:2.1,[em]:.04,atk:.055,critRate_:1.3,critDMG_:.25},[er,atk],[atk],[atk,'critRate_', 'critDMG_'],{usefulKeys:[atk,er,'critRate_','critDMG_'],setHints:['TenacityOfTheMillelith','HeartOfTheFurnace','Instructor','NoblesseOblige']})
  case 'stellar-conduct-atk': return row({...crit,[atk]:1.2,[em]:.35,[er]:0,atk:.04},[atk,em],[atk,em],cr,{usefulKeys:[atk,em,...cr],setHints:['DisenchantmentInDeepShadow',mh,gl]})
   // Varka combines Anemo and the infused PHEC element. ATK% is useful
   // across both; keep elemental options advisory for team-dependent buffs.
@@ -181,6 +189,7 @@ function chosenKind(key,team,explicit){
  // prior; conventional Wriothesley melt/freeze builds stay unchanged.
  if(key==='Wriothesley'&&primary&&team.includes('Odette')&&els.has('electro'))return 'stellar-conduct-atk'
  if(key==='Anastasya')return primary?'anastasya-stellar-main':'anastasya-stellar-support'
+ if(key==='Danica')return primary?'danica-cleaner':'danica-guard'
  if(key==='Varka'&&primary)return 'varka-mixed'
  // The sole authored Zhongli on-field roster uses Normal Attacks and
  // Superconduct. Support Zhongli must retain his shield-oriented prior.
@@ -193,11 +202,11 @@ function chosenKind(key,team,explicit){
  * primary vs auxiliary: use the second record for reaction/energy/healing contexts. It does
  * not suppress alternate valid gear stats; final scores require genuine simulator rolls.
  */
-export function gearRoleProfile(key,{team=[key],mode}={}){
+export function gearRoleProfile(key,{team=[key],mode,legacyDanicaGuard=false}={}){
  if(typeof key!=='string'||!/^[A-Za-z][A-Za-z0-9_]{0,100}$/.test(key)||['constructor','prototype','__proto__'].includes(key))return null
  const {element,weaponType}=metadata(key)
  const u=own(unit,key)?unit[key]:undefined
- const kind=chosenKind(key,team,mode)
+ const kind=legacyDanicaGuard&&key==='Danica'&&team[0]!==key?'flex':chosenKind(key,team,mode)
  const spec=key==='Zhongli'&&kind==='physical'?row({...crit,[atk]:1.3,[hp]:.35,[er]:0,physical_dmg_:1.9,atk:.04},[atk],[dmg('physical'),atk],cr,{usefulKeys:[atk,hp,...cr],setHints:['PaleFlame','BloodstainedChivalry',glad]}):describe(kind,element)
  const physicalKuki=key==='KukiShinobu'&&kind==='physical'
  const saraSupport=key==='KujouSara'&&team[0]!==key
@@ -206,6 +215,7 @@ export function gearRoleProfile(key,{team=[key],mode}={}){
  const varkaMixed=key==='Varka'&&kind==='varka-mixed'
  const physicalZhongli=key==='Zhongli'&&kind==='physical'
  const existing=key==='Anastasya'?(team[0]===key?['Silverdawn','PolarStar','JadeVista','SkywardHarp','TheFirstGreatMagic','ThunderingPulse']:['BreezeborneRefrain','Silverdawn','ElegyForTheEnd','FavoniusWarbow']).filter(w=>weaponCatalogType(w)==='bow'):
+  key==='Danica'&&kind.startsWith('danica-')?(kind==='danica-cleaner'?['TorrentsOfSpring','ForgedByTheGoldenMelody','FavoniusGreatsword','UltimateOverlordsMegaMagicSword']:['TorrentsOfSpring','FavoniusGreatsword','UltimateOverlordsMegaMagicSword','BlazingLionfang']).filter(w=>weaponCatalogType(w)==='claymore'):
   wrioStellar?['CashflowSupervision','ClashOfKings','ReliquaryOfTruth','KagurasVerity','TheWidsith','VividNotions','EchoesOfTheHeart']:
   varkaMixed?['GestOfTheMightyWolf','AThousandBlazingSuns','BeaconOfTheReedSea','RedhornStonethresher','ATeaspoonOfTranscendence','Verdict','SerpentSpine']:
   physicalZhongli?['CrescentPike','VortexVanquisher','WhiteTassel','Deathmatch','PrimordialJadeWingedSpear']:
@@ -220,7 +230,7 @@ export function gearRoleProfile(key,{team=[key],mode}={}){
   key==='RaidenShogun'&&kind==='reaction-em'?[p,gl,deep]:[...preferred,...spec.setHints]
  const name=team[0]===key?'main':kind==='reaction-em'?'reaction':'auxiliary'
  return {...spec,weaponType,element,sets:setKey(sb),weapons:existing,softMains:true,
-  role:name,family:kind,source:key==='Mitya'?'https://mobalytics.gg/genshin-impact/characters/mitya-build-guide':key==='Anastasya'?'https://gamewith.net/genshin-impact/article/show/25145':wrioStellar?GUIDE+'wriothesley-quickguide/':varkaMixed?GUIDE+'varka-quickguide/':physicalZhongli?'https://keqingmains.com/zhongli/':u?.guide?GUIDE+u.guide:null,
+  role:name,family:kind,source:key==='Danica'&&kind.startsWith('danica-')?'https://mobalytics.gg/genshin-impact/characters/danica-build-guide':key==='Mitya'?'https://mobalytics.gg/genshin-impact/characters/mitya-build-guide':key==='Anastasya'?'https://gamewith.net/genshin-impact/article/show/25145':wrioStellar?GUIDE+'wriothesley-quickguide/':varkaMixed?GUIDE+'varka-quickguide/':physicalZhongli?'https://keqingmains.com/zhongli/':u?.guide?GUIDE+u.guide:null,
   contextualWeapon:true, baseAtkSupport:saraSupport, chascaShells, usefulKeys:[...new Set(spec.usefulKeys)],
   ...(spec.fallback?{fallback:true}:{})}
 }

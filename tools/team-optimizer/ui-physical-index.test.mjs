@@ -36,7 +36,7 @@ test('frontend rejects impossible level/ascension combinations before profile sa
  for(const [level,ascension] of [[1,6],[90,5],[21,0],[100,5],[101,6],[undefined,6],[90,undefined],[90,7],[20,1.5]]){
   assert.throws(()=>c.validate({...good,characters:[{key:'Bennett',level,ascension,constellation:0,talent:{auto:1,skill:1,burst:1}}]}),/поле|возвышения/)
  }
- for(const [level,ascension] of [[1,0],[20,0],[20,1],[40,1],[40,2],[80,5],[80,6],[90,6],[91,6],[100,6]]){
+ for(const [level,ascension] of [[1,0],[20,0],[20,1],[40,1],[40,2],[80,5],[80,6],[90,6],[95,6],[100,6]]){
   assert.doesNotThrow(()=>c.validate({...good,characters:[{key:'Bennett',level,ascension,constellation:0,talent:{auto:1,skill:1,burst:1}}]}))
  }
 })

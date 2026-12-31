@@ -6,11 +6,11 @@ import {samePhysicalOwner,hasPhysicalOwner} from './physical-item-owner.mjs'
 import {checkAssignment,gearKey} from './equipped-baseline.mjs'
 import {indexOwnedPhysicalItems} from './physical-inventory-index.mjs'
 import {weaponDataIssue} from './gear-inventory-validation.mjs'
-import {gearRoleProfile,gearMetadata,weaponCatalogType,weaponPreviewScore} from './gear-profile-registry.mjs'
+import {gearRoleProfile,gearMetadata,weaponCatalogType,weaponPreviewScore,ownedWeaponBaseStats} from './gear-profile-registry.mjs'
 
 const get=(o,k)=>o&&Object.hasOwn(o,k)?o[k]:undefined
 const kind=s=>typeof s==='string'?s.toLowerCase().replace(/^weapon_/,'').replace(/^pole$|^spear$/,'polearm').replace('sword_one_hand','sword'):''
-export function proposeCarryWeaponDiversity(inventory,row,carry,{options={},seen=new Set(),limit=3}={}){
+export function proposeCarryWeaponDiversity(inventory,row,carry,{options={},seen=new Set(),limit=3,recoverLead=false}={}){
  const members=row?.members,anchor=row?.assignments
  if(!Array.isArray(members)||members.length!==4||members[0]!==carry||new Set(members).size!==4||
     checkAssignment(anchor,members,{allowPartial:true}).length||get(options.fixedWeapons,carry)!=null||
@@ -33,6 +33,11 @@ export function proposeCarryWeaponDiversity(inventory,row,carry,{options={},seen
  const candidates=[]
  for(const [id,w] of indexed){
   if(used.has(id)||!legal(w,carry)||type(w)!==expected)continue
+  // Only this wearer changes and all teammates' physical IDs stay fixed.
+  // For gcsim the weapon's full input is (key, level, ascension, refinement).
+  // Another identical physical copy cannot provide a different DPS/ER probe.
+  if(w.key===current.key&&w.level===current.level&&w.ascension===current.ascension&&
+     w.refinement===current.refinement)continue
   const weapon={...w,id}
   const old=anchor[carry]
   const changed={...old,weapon,weaponId:id,key:JSON.stringify(old.artifactIds)+'|'+id}
@@ -42,6 +47,19 @@ export function proposeCarryWeaponDiversity(inventory,row,carry,{options={},seen
   candidates.push({assignments,weapon,score})
  }
  candidates.sort((a,b)=>b.score-a.score||b.weapon.level-a.weapon.level||b.weapon.refinement-a.weapon.refinement||a.weapon.id.localeCompare(b.weapon.id))
+ // If the intended carry has no leading loadout at all, reserve one of
+ // these same three spots for the highest owned base-ATK alternative.
+ // This probes an independent axis; it is not itself a DPS claim.
+ if(recoverLead&&candidates.length>1&&(profile.weights?.atk_>0||profile.weights?.atk>0)){
+  let best=candidates[0],highest=ownedWeaponBaseStats(best.weapon)?.attack??0
+  for(const v of candidates.slice(1)){
+   const a=ownedWeaponBaseStats(v.weapon)?.attack??0
+   if(a>highest){best=v;highest=a}
+  }
+  if(highest>0&&candidates.indexOf(best)>=Math.min(3,limit)){
+   candidates.splice(candidates.indexOf(best),1);candidates.splice(Math.min(3,limit)-1,0,best)
+  }
+ }
  const out=[],keySet=new Set()
  for(const v of candidates){
   if(keySet.has(v.weapon.key))continue

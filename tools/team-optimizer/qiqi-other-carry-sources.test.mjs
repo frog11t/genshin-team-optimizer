@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {sourceRows} from '../../libs/gi/team-optimizer-core/dps-registry-data.mjs'
 import {getCarryCapability,sourcedRosters,builtinRotations} from '../../libs/gi/team-optimizer-core/dps-registry.mjs'
-test('Qiqi can select four existing sourced support teams with unchanged exact actions and requirements',()=>{
+test('Qiqi retains four existing sourced support teams and the newly proven Mizuki roster',()=>{
  const rows=sourceRows.filter(r=>r.id.startsWith('qiqi-selected-'))
  assert.equal(rows.length,4)
  for(const row of rows){
@@ -16,7 +16,8 @@ test('Qiqi can select four existing sourced support teams with unchanged exact a
   const members=row.members.map(key=>({key,constellation:6}))
   assert.equal(builtinRotations({characters:members},row.members,{}).filter(x=>x.id==='source-'+row.id).length,1)
  }
- assert.equal(getCarryCapability('Qiqi').sourcedRosters,4)
+ assert.equal(getCarryCapability('Qiqi').sourcedRosters,5)
+ const newcomer=sourceRows.filter(r=>r.carry==='Qiqi'&&r.members.includes('YumemizukiMizuki')&&r.members.includes('YaeMiko')&&r.members.includes('Odette'));assert.equal(newcomer.length,3);for(const r of newcomer)assert.ok(r.sourceOriginId)
  assert.equal(sourcedRosters('Qiqi',[{key:'Qiqi',constellation:0}]).length,0)
 })
 
@@ -28,5 +29,10 @@ test('Valeriy selected-support clone preserves exact Mitya source, with no specu
  assert.equal(row.role,'driver')
  assert.deepEqual([...row.members].sort(),[...src.members].sort())
  for(const k of ['body','moves','active','link','settleFrames','requiredBursts','requiresConstellations'])assert.deepEqual(row[k],src[k])
- assert.equal(getCarryCapability('Valeriy').sourcedRosters,1)
+ const inventory=row.members.map(key=>({key,constellation:0}))
+ const exact=sourcedRosters('Valeriy',inventory)
+ assert.equal(exact.length,1)
+ assert.deepEqual([...exact[0].members].sort(),[...row.members].sort())
+ assert.equal(builtinRotations({characters:inventory},row.members).filter(p=>p.id==='source-'+row.id).length,1)
+ assert.equal(getCarryCapability('Valeriy',{characters:inventory}).availableSourcedRosters,1)
 })

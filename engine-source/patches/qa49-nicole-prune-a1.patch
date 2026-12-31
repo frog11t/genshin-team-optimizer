@@ -1,0 +1,154 @@
+--- a/internal/characters/prune/asc.go
++++ b/internal/characters/prune/asc.go
+@@ -103,6 +103,10 @@
+ 		return
+ 	}
+ 	atk := c.SelectStat(true, attributes.BaseATK, attributes.ATKP, attributes.ATK).TotalATK()
++	// Nicole A1 Guidance of Theosis is excluded from Tolling Rally conversion, but remains ordinary ATK.
++	if c.StatusDuration("guidance-of-theosis") > 0 {
++		atk -= 300
++	}
+ 	c.a4Buff[attributes.DmgP] = math.Min(math.Max(atk-2000, 0)*0.00025, 0.5)
+ 
+ 	for i, char := range c.Core.Player.Chars() {
+--- /dev/null
++++ b/internal/characters/prune/nicole_guidance_test.go
+@@ -0,0 +1,138 @@
++package prune
++
++import (
++	"fmt"
++	_ "github.com/genshinsim/gcsim/internal/characters/nicole"
++	"github.com/genshinsim/gcsim/pkg/avatar"
++	"github.com/genshinsim/gcsim/pkg/core"
++	"github.com/genshinsim/gcsim/pkg/core/action"
++	"github.com/genshinsim/gcsim/pkg/core/attacks"
++	"github.com/genshinsim/gcsim/pkg/core/attributes"
++	"github.com/genshinsim/gcsim/pkg/core/event"
++	"github.com/genshinsim/gcsim/pkg/core/info"
++	"github.com/genshinsim/gcsim/pkg/core/keys"
++	"github.com/genshinsim/gcsim/pkg/enemy"
++	"github.com/genshinsim/gcsim/pkg/testhelper"
++	"math"
++	"testing"
++)
++
++func init() { testhelper.RegisterTestWeapon() }
++func TestNicoleGuidanceExcludedOnlyFromPruneTollingRally(t *testing.T) {
++	for _, seed := range []int64{11, 27, 49} {
++		for _, cons := range []int{0, 1, 2} {
++			for _, extraATK := range []float64{2200, 4500} {
++				for _, nicAsc := range []int{0, 6} {
++					t.Run(fmt.Sprintf("seed%d/C%d/atk%.0f/asc%d", seed, cons, extraATK, nicAsc), func(t *testing.T) {
++						s, err := core.New(core.Opt{Seed: seed, IgnoreBurstEnergy: true})
++						if err != nil {
++							t.Fatal(err)
++						}
++						s.Combat.SetPlayer(avatar.New(s, info.Point{}, 1))
++						e := enemy.New(s, info.EnemyProfile{Level: 90, HP: 1e9, Resist: map[attributes.Element]float64{}, Pos: info.Coord{Y: 1.7, R: .5}})
++						s.Combat.AddEnemy(e)
++						s.Combat.DefaultTarget = e.Key()
++						nprof := testhelper.DefaultProfile(keys.Nicole, testhelper.TestWeaponKey)
++						nprof.Base.Cons = cons
++						nprof.Base.Ascension = nicAsc
++						if nicAsc == 0 {
++							nprof.Base.Level = 20
++							nprof.Base.MaxLevel = 20
++						}
++						ni, err := s.AddChar(nprof)
++						if err != nil {
++							t.Fatal(err)
++						}
++						pp := testhelper.DefaultProfile(keys.Prune, testhelper.TestWeaponKey)
++						pp.Base.Ascension = 6
++						pp.Stats[attributes.ATK] = extraATK
++						pi, err := s.AddChar(pp)
++						if err != nil {
++							t.Fatal(err)
++						}
++						s.Player.SetActive(ni)
++						if err = s.Init(); err != nil {
++							t.Fatal(err)
++						}
++						n := s.Player.ByIndex(ni)
++						p := s.Player.ByIndex(pi).Character.(*char)
++						step := func(frames int) {
++							for j := 0; j < frames; j++ {
++								s.F++
++								if err = s.Tick(); err != nil {
++									t.Fatal(err)
++								}
++							}
++						}
++						rawATK := func() float64 {
++							return p.SelectStat(true, attributes.BaseATK, attributes.ATKP, attributes.ATK).TotalATK()
++						}
++						close := func(a, b float64) bool { return math.Abs(a-b) < 1e-7 }
++						base := rawATK()
++						if _, err = n.Skill(nil); err != nil {
++							t.Fatal(err)
++						}
++						step(50)
++						if err = s.Player.Exec(action.ActionSwap, keys.Prune, nil); err != nil {
++							t.Fatal(err)
++						}
++						step(60)
++						wantGuidance := 0.
++						if nicAsc >= 1 {
++							wantGuidance = 300
++						}
++						wantC2 := 0.
++						if cons >= 2 {
++							wantC2 = 300
++						}
++						if !close(rawATK(), base+wantC2+wantGuidance) {
++							t.Fatalf("ordinary nonExtra ATK %.4f, expected %.4f", rawATK(), base+wantC2+wantGuidance)
++						}
++						if p.TotalAtk() <= rawATK() {
++							t.Fatal("base E ATK buff did not survive")
++						}
++						if _, err = p.Skill(nil); err != nil {
++							t.Fatal(err)
++						}
++						step(60)
++						if !p.StatusIsActive(skillRecastWindowKey) {
++							t.Fatal("expected actual Pyro Swirl recast")
++						}
++						if _, err = p.Skill(nil); err != nil {
++							t.Fatal(err)
++						}
++						step(80)
++						want := math.Min(math.Max(base+wantC2-2000, 0)*.00025, .5)
++						if !close(p.a4Buff[attributes.DmgP], want) {
++							t.Errorf("Tolling Rally got %.9f want %.9f", p.a4Buff[attributes.DmgP], want)
++						}
++						if !close(rawATK(), base+wantC2+wantGuidance) {
++							t.Error("ordinary ATK changed by conversion")
++						}
++						if err = s.Player.Exec(action.ActionSwap, keys.Nicole, nil); err != nil {
++							t.Fatal(err)
++						}
++						step(55)
++						count := 0
++						s.Events.Subscribe(event.OnEnemyDamage, func(args ...any) {
++							a := args[1].(*info.AttackEvent)
++							if a.Info.ActorIndex == ni && a.Info.AttackTag == attacks.AttackTagElementalBurst {
++								count++
++								if !close(a.Snapshot.Stats[attributes.DmgP], want) {
++									t.Errorf("recipient Q DmgP %.9f want %.9f", a.Snapshot.Stats[attributes.DmgP], want)
++								}
++							}
++						}, "prune-actual-recipient-burst")
++						if _, err = n.Burst(nil); err != nil {
++							t.Fatal(err)
++						}
++						step(150)
++						if count == 0 {
++							t.Error("no recipient burst contact")
++						}
++					})
++				}
++			}
++		}
++	}
++}
